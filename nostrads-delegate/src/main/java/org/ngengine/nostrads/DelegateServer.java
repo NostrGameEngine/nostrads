@@ -249,13 +249,21 @@ public class DelegateServer {
         String displayName = (String) config.getOrDefault("displayName", name);
         userMetadata.setName(displayName);
         userMetadata.setDisplayName(displayName);
-        userMetadata.setAbout((String) config.getOrDefault("about", "Manages NIP-AD campaign placements and Lightning payouts for advertisers."));
+        userMetadata.setAbout(
+            (String) config.getOrDefault("about", "Manages NIP-AD campaign placements and Lightning payouts for advertisers.")
+        );
         userMetadata.setWebsite((String) config.getOrDefault("website", "https://nostr-ads.ngengine.org"));
         if (config.containsKey("picture")) userMetadata.setPicture((String) config.get("picture"));
-        userMetadata.metadata.put(AdProfileMetadata.FEES, collectorLnAddress == null ? AdProfileMetadata.fees(0, 0, 0) :
-            AdProfileMetadata.fees(NGEUtils.safeLong(config.getOrDefault("minFeeMsats", 0L)),
-                NGEUtils.safeDouble(config.getOrDefault("percentFee", 0.01)),
-                NGEUtils.safeLong(config.getOrDefault("maxFeeMsats", 10000L))));
+        userMetadata.metadata.put(
+            AdProfileMetadata.FEES,
+            collectorLnAddress == null
+                ? AdProfileMetadata.fees(0, 0, 0)
+                : AdProfileMetadata.fees(
+                    NGEUtils.safeLong(config.getOrDefault("minFeeMsats", 0L)),
+                    NGEUtils.safeDouble(config.getOrDefault("percentFee", 0.01)),
+                    NGEUtils.safeLong(config.getOrDefault("maxFeeMsats", 10000L))
+                )
+        );
 
         try {
             var profileEvent = new NostrKeyPairSigner(keyPair).sign(AdProfileMetadata.delegateEvent(userMetadata)).await();

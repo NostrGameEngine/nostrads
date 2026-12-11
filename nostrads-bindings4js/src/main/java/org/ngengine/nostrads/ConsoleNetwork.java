@@ -101,8 +101,11 @@ public class ConsoleNetwork {
                     if (!AdProfileMetadata.hasRole(event, AdProfileMetadata.DELEGATE)) continue;
                     String key = event.getPubkey().asHex();
                     SignedNostrEvent previous = profiles.get(key);
-                    if (previous == null || event.getCreatedAt().isAfter(previous.getCreatedAt()) ||
-                        (event.getCreatedAt().equals(previous.getCreatedAt()) && event.getId().compareTo(previous.getId()) < 0)) {
+                    if (
+                        previous == null ||
+                        event.getCreatedAt().isAfter(previous.getCreatedAt()) ||
+                        (event.getCreatedAt().equals(previous.getCreatedAt()) && event.getId().compareTo(previous.getId()) < 0)
+                    ) {
                         profiles.put(key, event);
                     }
                 }
@@ -127,13 +130,21 @@ public class ConsoleNetwork {
                 pool = newPool();
                 for (String relay : uri.getRelays()) {
                     URI endpoint = URI.create(relay);
-                    if (!"wss".equalsIgnoreCase(endpoint.getScheme()) || endpoint.getHost() == null || endpoint.getUserInfo() != null) {
+                    if (
+                        !"wss".equalsIgnoreCase(endpoint.getScheme()) ||
+                        endpoint.getHost() == null ||
+                        endpoint.getUserInfo() != null
+                    ) {
                         throw new IllegalArgumentException("Invalid wallet relay");
                     }
                     pool.ensureRelay(relay);
                 }
                 List<SignedNostrEvent> info = pool
-                    .fetch(new NostrFilter().withKind(NWCWallet.INFO_KIND).withAuthor(uri.getPubkey()).limit(1), 1, Duration.ofSeconds(8))
+                    .fetch(
+                        new NostrFilter().withKind(NWCWallet.INFO_KIND).withAuthor(uri.getPubkey()).limit(1),
+                        1,
+                        Duration.ofSeconds(8)
+                    )
                     .await();
                 if (info.isEmpty() || !Arrays.asList(info.get(0).getContent().trim().split("\\s+")).contains("get_budget")) {
                     callback.accept(TeaVMJsConverter.toJSObject(Map.of("status", "unsupported")), null);
@@ -143,7 +154,9 @@ public class ConsoleNetwork {
                 List<String> encryption = modes == null ? List.of("nip04") : Arrays.asList(modes.trim().split("\\s+"));
                 String mode = encryption.contains("nip44_v2") ? "nip44_v2" : "nip04";
                 if (!encryption.contains(mode)) throw new IllegalArgumentException("Unsupported wallet encryption");
-                NostrSigner.EncryptAlgo algorithm = "nip44_v2".equals(mode) ? NostrSigner.EncryptAlgo.NIP44 : NostrSigner.EncryptAlgo.NIP04;
+                NostrSigner.EncryptAlgo algorithm = "nip44_v2".equals(mode)
+                    ? NostrSigner.EncryptAlgo.NIP44
+                    : NostrSigner.EncryptAlgo.NIP04;
                 NostrSigner signer = uri.getSigner();
                 String requestBody = NGEPlatform.get().toJSON(Map.of("method", "get_budget", "params", Map.of()));
                 UnsignedNostrEvent request = new UnsignedNostrEvent()
@@ -154,9 +167,14 @@ public class ConsoleNetwork {
                 if (modes != null) request.withTag("encryption", mode);
                 SignedNostrEvent signed = signer.sign(request).await();
                 AsyncTask<List<SignedNostrEvent>> reply = pool.fetch(
-                    new NostrFilter().withKind(NWCWallet.RESPONSE_KIND).withAuthor(uri.getPubkey())
-                        .withTag("p", signer.getPublicKey().await().asHex()).withTag("e", signed.getId()).limit(1),
-                    1, Duration.ofSeconds(10)
+                    new NostrFilter()
+                        .withKind(NWCWallet.RESPONSE_KIND)
+                        .withAuthor(uri.getPubkey())
+                        .withTag("p", signer.getPublicKey().await().asHex())
+                        .withTag("e", signed.getId())
+                        .limit(1),
+                    1,
+                    Duration.ofSeconds(10)
                 );
                 pool.publish(signed);
                 List<SignedNostrEvent> responses = reply.await();

@@ -45,11 +45,23 @@ public class TestDelegateCapacity {
         };
         AdTaxonomy taxonomy = new AdTaxonomy();
         NostrKeyPairSigner signer = NostrKeyPairSigner.generate();
-        AdBidEvent candidate = new AdBidEvent(taxonomy,
-            signer.sign(new UnsignedNostrEvent().withKind(30100).withTag("d", "capacity-test").withContent("{}")).await());
+        AdBidEvent candidate = new AdBidEvent(
+            taxonomy,
+            signer.sign(new UnsignedNostrEvent().withKind(30100).withTag("d", "capacity-test").withContent("{}")).await()
+        );
         NostrPool pool = new NostrPool();
-        try (Tracker tracker = new Tracker(store);
-            DelegateService service = new DelegateService(pool, signer, taxonomy, null, null, new PenaltyStorage(store), tracker)) {
+        try (
+            Tracker tracker = new Tracker(store);
+            DelegateService service = new DelegateService(
+                pool,
+                signer,
+                taxonomy,
+                null,
+                null,
+                new PenaltyStorage(store),
+                tracker
+            )
+        ) {
             Field pendingField = DelegateService.class.getDeclaredField("pendingBids");
             pendingField.setAccessible(true);
             Map<String, String> pending = (Map<String, String>) pendingField.get(service);
