@@ -29,16 +29,19 @@ plugins {
 
 rootProject.name = 'nostrads'
 include("nostrads")
-include("nostrads-bindings4js")
-include("nostrads-delegate")
-include("nostrads-js")
+def candidate = providers.gradleProperty('releaseCandidate').map { it.toBoolean() }.getOrElse(false)
+if (!candidate) {
+    include("nostrads-bindings4js")
+    include("nostrads-delegate")
+    include("nostrads-js")
+}
 
 // The published compiler requests moving snapshots internally. Keep its plugin
 // classpath and generated-program libraries on one immutable publication.
 gradle.beforeProject { project ->
     project.configurations.configureEach {
         resolutionStrategy.eachDependency { dependency ->
-            if (dependency.requested.group == 'org.ngengine' && dependency.requested.name == 'nge-platform-json-lib') {
+            if (!candidate && dependency.requested.group == 'org.ngengine' && dependency.requested.name == 'nge-platform-json-lib') {
                 dependency.useVersion('0.3.0-20261020.203124-3')
             }
         }

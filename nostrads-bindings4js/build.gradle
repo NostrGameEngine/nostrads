@@ -53,7 +53,8 @@ dependencies {
     def catalogLibrary = { String alias -> versionCatalog.findLibrary(alias).get() }
     def nostr4jLibrary = catalogLibrary(project.version.toString().endsWith('-SNAPSHOT') ? "nostr4j-snapshot" : "nostr4j")
 
-    implementation catalogLibrary("nge-platform-common")
+    implementation catalogLibrary(project.version.toString().endsWith('-SNAPSHOT')
+            ? "nge-platform-common-development" : "nge-platform-common")
     implementation catalogLibrary("nge-platform-teavm")
     implementation project(":nostrads")
     implementation nostr4jLibrary

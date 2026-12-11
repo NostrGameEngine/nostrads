@@ -27,13 +27,16 @@ ext {
 }
 
 
+apply from: 'gradle/nge-release-repositories.gradle'
+
 allprojects {
 
     dependencyLocking {
         lockAllConfigurations()
     }
 
-    def projectVersion = System.getenv("VERSION")
+    def projectVersion = providers.gradleProperty('releaseVersion')
+            .orElse(providers.environmentVariable('VERSION')).orNull
     if (projectVersion == null || projectVersion.trim().isEmpty()) {
         projectVersion = rootProject.ext.baseVersion
     }
@@ -42,7 +45,10 @@ allprojects {
     println "Using project version: ${projectVersion}"
     println "Using project group: ${projectGroup}"
 
-    version = projectVersion
+    if (rootProject.ngeReleaseCandidate && projectVersion =~ /(?i)-(SNAPSHOT|RC)(?:$|[-.])/) {
+        throw new GradleException('Set -PreleaseVersion to the final artifact version for an RC build')
+    }
+    version = projectVersion.replaceFirst(/^v(?=[0-9])/, '')
     group   = projectGroup
 
     if (projectVersion.endsWith('-SNAPSHOT')) {
@@ -54,7 +60,7 @@ allprojects {
  
 }
 
-if(System.getenv("SONATYPE_USERNAME") || project.findProperty("sonatypeUsername")){
+if (!ngeReleaseCandidate && (System.getenv("SONATYPE_USERNAME") || project.findProperty("sonatypeUsername"))) {
     nexusPublishing {
         repositories {
             sonatype {
@@ -65,6 +71,12 @@ if(System.getenv("SONATYPE_USERNAME") || project.findProperty("sonatypeUsername"
                 password = System.getenv("SONATYPE_PASSWORD") ?: project.findProperty("sonatypePassword") ?: ""
             }
         }
+    }
+}
+
+if (ngeReleaseCandidate) {
+    tasks.register('publishReleaseCandidate') {
+        dependsOn ':nostrads:publishAllPublicationsToNgeStagingRepository'
     }
 }
 

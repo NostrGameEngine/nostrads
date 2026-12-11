@@ -40,12 +40,14 @@ dependencies {
     implementation libs.jakarta.annotation.api
     implementation project(":nostrads")
     implementation nostr4jLibrary
-    implementation catalogLibrary("nge-platform-common")
-    implementation catalogLibrary("nge-platform-jvm")
+    def development = project.version.toString().endsWith('-SNAPSHOT')
+    def platformJvm = catalogLibrary(development ? "nge-platform-jvm-development" : "nge-platform-jvm")
+    implementation catalogLibrary(development ? "nge-platform-common-development" : "nge-platform-common")
+    implementation platformJvm
     implementation libs.saferalloc
 
     testImplementation libs.junit
-    testImplementation catalogLibrary("nge-platform-jvm")
+    testImplementation platformJvm
 }
 
 java {
