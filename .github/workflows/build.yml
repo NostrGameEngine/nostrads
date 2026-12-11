@@ -52,7 +52,11 @@ jobs:
 
   sync_demo:
     needs: build
-    if: github.event_name == 'release' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master')
+    if: >-
+      github.event_name == 'release' ||
+      (github.ref == 'refs/heads/master' &&
+        (github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'push' && vars.NGE_DEPLOY_NOSTRADS_ON_PUSH != 'false')))
     runs-on: ubuntu-latest
     concurrency:
       group: nostrads-demo-campaigns
@@ -109,7 +113,9 @@ jobs:
 
   publish_pages:
     needs: [build, sync_demo]
-    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_DEPLOY_NOSTRADS_ON_PUSH != 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -153,7 +159,9 @@ jobs:
 
   publish_demo_website:
     needs: publish_pages
-    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_DEPLOY_NOSTRADS_ON_PUSH != 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -189,7 +197,9 @@ jobs:
 
   publish_delegate:
     needs: build
-    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_DEPLOY_NOSTRADS_ON_PUSH != 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: read
