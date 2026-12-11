@@ -63,7 +63,9 @@ public class TestAdProfileMetadata {
     public void discoveryRequiresRoleOnMetadataEvent() {
         UnsignedNostrEvent profile = new Nip01UserMetadata().toUpdateEvent();
         assertFalse(AdProfileMetadata.hasRole(profile, AdProfileMetadata.DELEGATE));
-        assertFalse(AdProfileMetadata.hasRole(profile.withKind(1).withTag("t", AdProfileMetadata.DELEGATE), AdProfileMetadata.DELEGATE));
+        assertFalse(
+            AdProfileMetadata.hasRole(profile.withKind(1).withTag("t", AdProfileMetadata.DELEGATE), AdProfileMetadata.DELEGATE)
+        );
     }
 
     @Test
