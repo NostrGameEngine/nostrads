@@ -103,6 +103,7 @@ jobs:
           cache: gradle
       - name: Publish artifacts
         env:
+          ORG_GRADLE_PROJECT_ngeRegistryToken: ${{ secrets.NGE_MAVEN_PUBLISH_TOKEN }}
           SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
           SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
@@ -111,9 +112,9 @@ jobs:
           set -euo pipefail
           if [[ "${{ github.event_name }}" == "release" ]]; then
             python3 gradle/record-nge-release-checksums.py release
-            ./gradlew --no-daemon publishAllPublicationsToDistFolder publishToSonatype closeAndReleaseSonatypeStagingRepository
+            ./gradlew --no-daemon publishAllPublicationsToDistFolder publishToSonatype closeAndReleaseSonatypeStagingRepository ${{ secrets.NGE_MAVEN_PUBLISH_TOKEN != '' && 'publishAllPublicationsToNgeRegistryRepository' || '' }}
           else
-            ./gradlew --no-daemon publishAllPublicationsToDistFolder publishToSonatype
+            ./gradlew --no-daemon publishAllPublicationsToDistFolder publishToSonatype ${{ secrets.NGE_MAVEN_PUBLISH_TOKEN != '' && 'publishAllPublicationsToNgeRegistryRepository' || '' }}
           fi
 
   publish_pages:
