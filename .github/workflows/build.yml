@@ -77,7 +77,9 @@ jobs:
 
   publish_maven:
     needs: build
-    if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_PUBLISH_SNAPSHOTS == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read
