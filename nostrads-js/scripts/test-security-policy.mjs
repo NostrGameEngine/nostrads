@@ -21,6 +21,11 @@ for (const amount of [total - 1, total]) {
     response = {status: 'limited', totalMsats: amount, usedMsats: 0, period: 'never'};
     const item = await setup(false, dummy);
     await item.guard.beforePublish();
+    const data={nwc:dummy,dailyBudget:100000,expire_at:Date.parse('2099-01-01')};
+    item.guard.validatePublishData(data);
+    for (const changed of [{nwc:fake},{dailyBudget:100001},{expire_at:data.expire_at+86400000}]) {
+        assert.throws(()=>item.guard.validatePublishData({...data,...changed}),/changed/);
+    }
     assert.equal(item.fields['#wallet-limit-warning'].hidden, true);
     item.life.cleanup.forEach(fn => fn());
 }
@@ -43,4 +48,17 @@ item = await setup(true, fake);
 await item.guard.beforePublish();
 assert.equal(calls, before);
 item.life.cleanup.forEach(fn => fn());
+response = {status: 'limited', totalMsats: total, usedMsats: 0, period: 'never'};
+item = await setup(false, dummy);
+let resolveBudget;
+const previousFactory = globalThis.testNetwork.newConsoleNetwork;
+globalThis.testNetwork.newConsoleNetwork = () => ({
+    checkWalletBudget() { return new Promise(resolve => { resolveBudget = resolve; }); }, close() {}
+});
+const publishing = item.guard.beforePublish();
+item.fields['[name="nwc"]'].value = fake;
+resolveBudget(response);
+await assert.rejects(publishing, /changed/, 'a different wallet was published using a previous wallet budget');
+item.life.cleanup.forEach(fn => fn());
+globalThis.testNetwork.newConsoleNetwork = previousFactory;
 console.log('Wallet budget policy passed: lower/equal, higher, custom demo wallet and dedicated demo wallet.');

@@ -144,7 +144,16 @@ public class AdvertiserClientWrapper extends NostrAds {
                 String delegate = Objects.requireNonNull(bid.getDelegate(), "Delegate is required");
 
                 String nwcUrl = Objects.requireNonNull(bid.getNwc(), "NWC URL is required");
-                int budgetMsats = bid.getDailyBudget();
+                double dailyBudgetValue = bid.getDailyBudget();
+                if (
+                    !Double.isFinite(dailyBudgetValue) ||
+                    dailyBudgetValue <= 0 ||
+                    dailyBudgetValue > 9007199254740991D ||
+                    Math.rint(dailyBudgetValue) != dailyBudgetValue
+                ) {
+                    throw new IllegalArgumentException("Invalid daily budget");
+                }
+                long budgetMsats = (long) dailyBudgetValue;
                 double routingFeeValue = bid.getMaxRoutingFeeMsats();
                 if (
                     !Double.isFinite(routingFeeValue) ||

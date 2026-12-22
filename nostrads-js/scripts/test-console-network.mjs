@@ -58,6 +58,7 @@ const older = profile(walletKey, now - 10, [['t','nip-ad:delegate']], {name:'Out
 const unmarked = profile(advertiserKey, now, [['t','nip-ad:advertiser']], {name:'Advertiser'});
 const malformed = signEvent({kind:0, created_at:now, tags:[['t','nip-ad:delegate']], content:'broken JSON'}, key(6));
 let discoveryQueries = 0;
+let additionalDelegates = [];
 try {
     const context = await runtime.browser.newContext();
     await context.routeWebSocket(/.*/, socket => {
@@ -81,7 +82,7 @@ try {
                     socket.send(JSON.stringify(['EVENT',value,info]));
                 } else if (filter.kinds?.includes(0) && filter['#t']?.includes('nip-ad:delegate')) {
                     discoveryQueries++;
-                    for (const event of [{...delegate,sig:'0'.repeat(128)}, delegate, older, unmarked, malformed]) {
+                    for (const event of [{...delegate,sig:'0'.repeat(128)}, delegate, older, unmarked, malformed, ...additionalDelegates]) {
                         socket.send(JSON.stringify(['EVENT',value,event]));
                     }
                 } else if (filter.kinds?.includes(0) && filter.authors?.includes(walletPubkey)) {
@@ -258,6 +259,7 @@ try {
     await page.locator('[name="link"]').fill('https://advertiser.example/landing?existing=1#section');
     await page.locator('[name="bid"]').fill('1');
     await page.locator('#maxRoutingFeeMsats').fill('7.5');
+    await page.locator('[name="dailyBudget"]').fill('3000000.001');
     await page.locator('[name="expire_at"]').fill(new Date(Date.now()+86400000).toISOString().slice(0,10));
     await page.locator('[name="mimeType"]').selectOption('text/plain');
     await page.locator('#payloadText').fill('Click campaign');
@@ -278,6 +280,7 @@ try {
     const campaignShared=secp256k1.getSharedSecret(walletKey,'02'+campaign.pubkey).slice(1);
     const payload=JSON.parse(decrypt(campaign.tags.find(tag=>tag[0]==='D')[2],'nip44_v2',campaignShared));
     assert.equal(payload.confirmationSecret,secret);
+    assert.equal(payload.dailyBudget,3000000001,'daily budget was truncated to a signed 32-bit integer');
     assert(!JSON.stringify(campaign).includes(secret),'confirmation secret was published in plaintext');
     for (const language of ['php','python','node']) {
         await page.locator('#confirmation-language').selectOption(language);
@@ -294,6 +297,34 @@ try {
     await page.waitForFunction(()=>/^[0-9a-f]{64}$/.test(document.querySelector('#confirmation-secret').value));
     assert.equal(await page.locator('#confirmation-secret').inputValue(),secret,'campaign owner could not recover setup code');
     assert.deepEqual(errors,[]);
+    const unsafe = '<img src=x onerror="window.delegateInjection=true"><script>window.delegateInjection=true</script>';
+    additionalDelegates = Array.from({length: 9}, (_, index) => profile(key(index + 10), now,
+        [['t', 'nip-ad:delegate']], {name: index ? `Other delegate ${index}` : unsafe,
+            about: unsafe, website: 'javascript:window.delegateInjection=true', verified: true}));
+    additionalDelegates.push(profile(key(21), now, [['t', 'nip-ad:delegate']],
+        {name: {invalid:'name'}, about: ['invalid description']}));
+    config.verified_delegates.push(walletPubkey);
+    await page.goto(runtime.base+'/src/console/?security=rows#new');
+    await page.waitForFunction(()=>document.querySelectorAll('#delegate-cards .delegate-card').length===11);
+    const list=page.locator('#delegate-cards');
+    assert.equal(await list.locator('.delegate-card').first().getAttribute('data-pubkey'),walletPubkey,
+        'the verified delegate was not first');
+    assert.equal(await list.locator('.delegate-verified').count(),1,'a profile granted itself verification');
+    assert.equal(await list.locator('img, script, iframe, svg, [onerror]').count(),0,'profile markup became active DOM');
+    assert((await list.textContent()).includes(unsafe),'profile text was not rendered as plain text');
+    assert.equal(await list.locator('a').count(),0,'an unsafe profile URL became a link');
+    assert.equal(await page.evaluate(()=>window.delegateInjection),undefined);
+    const layout=await list.evaluate(el=>({direction:getComputedStyle(el).flexDirection,
+        overflow:getComputedStyle(el).overflowY,scroll:el.scrollHeight>el.clientHeight,
+        horizontal:el.scrollWidth>el.clientWidth}));
+    assert.equal(layout.direction,'column');assert.equal(layout.overflow,'auto');
+    assert(layout.scroll);assert.equal(layout.horizontal,false);
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await list.evaluate(el=>el.scrollWidth>el.clientWidth),false,'mobile delegate rows overflowed');
+    await list.locator('.delegate-card').last().scrollIntoViewIfNeeded();
+    assert(await list.evaluate(el=>el.scrollTop>0),'delegate rows could not be scrolled');
+    assert.deepEqual(errors,[]);
+    console.log('Delegate rows passed: verified first, vertical scrolling, mobile layout and inert hostile metadata.');
     console.log('Console discovery and wallet budget tests passed (tagged signed profiles, automatic queries, NIP-04/44, campaign allowance, signed click campaigns, encrypted secrets, setup recovery).');
     await context.close();
 } finally {await runtime.close();}

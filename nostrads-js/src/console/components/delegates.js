@@ -2,6 +2,13 @@ import NostrAds from '../nostr-ads.js';
 import {getConfig, getRelays} from './options.js';
 import {safeLinkUrl} from '../ad-render.js';
 
+function publicProfile(profile, pubkey) {
+    return {...profile, pubkey,
+        name: typeof profile.name === 'string' ? profile.name : '',
+        display_name: typeof profile.display_name === 'string' ? profile.display_name : '',
+        about: typeof profile.about === 'string' ? profile.about : ''};
+}
+
 let cachedDirectory;
 let cachedRelays;
 export async function loadDelegateDirectory() {
@@ -14,7 +21,7 @@ export async function loadDelegateDirectory() {
             try {
                 const profile = JSON.parse(event.content);
                 if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return [];
-                return [{...profile, pubkey: event.pubkey}];
+                return [publicProfile(profile, event.pubkey)];
             } catch (_) { return []; }
         })).finally(() => network.close());
         cachedDirectory.catch(() => { if (cachedRelays === key) cachedDirectory = null; });
@@ -57,7 +64,10 @@ export async function setupDelegates(view, lifecycle) {
     function render() {
         view.dispatchEvent(new Event('nostrads:delegate-selection'));
         cards.replaceChildren();
-        const sorted = [...candidates.values()].sort((a, b) => Number(approved(b.pubkey)) - Number(approved(a.pubkey)));
+        const sorted = [...candidates.values()].sort((a, b) =>
+            Number(approved(b.pubkey)) - Number(approved(a.pubkey))
+            || (a.display_name || a.name || a.pubkey).localeCompare(b.display_name || b.name || b.pubkey)
+            || a.pubkey.localeCompare(b.pubkey));
         for (const item of sorted) {
             const card = document.createElement('article');
             card.className = 'delegate-card';
@@ -122,7 +132,7 @@ export async function setupDelegates(view, lifecycle) {
             const profile = await reader.getNip01Meta(pubkey);
             if (!lifecycle.active || version !== selection) return;
             if (!Object.keys(profile).length) return;
-            candidates.set(key, {...profile, pubkey});
+            candidates.set(key, publicProfile(profile, pubkey));
             render();
         } catch (_) {}
     }

@@ -34,6 +34,7 @@ export async function setupWalletBudget(view, lifecycle) {
     let state = 'empty';
     let confirmationPolicy;
     let confirmationBudget;
+    let publishBudget;
 
     function expected() { return campaignBudget(daily.value, endDate.value); }
     function render() {
@@ -139,12 +140,23 @@ export async function setupWalletBudget(view, lifecycle) {
     else render();
     return {
         async beforePublish() {
-            if (isDemoWallet()) return;
-            await check();
+            publishBudget = null;
+            const policy = JSON.stringify([input.value.trim(), daily.value, endDate.value]);
+            if (!isDemoWallet()) await check();
+            if (!lifecycle.active || policy !== JSON.stringify([input.value.trim(), daily.value, endDate.value])) {
+                throw new Error('The wallet or campaign budget changed. Review it and publish again.');
+            }
             if (state === 'invalid') throw new Error('Enter a valid Nostr Wallet Connect URL.');
             if (!expected()) throw new Error('Choose a daily budget and a future end date.');
-            if (state !== 'matched' && !confirm.checked) {
+            if (!isDemoWallet() && state !== 'matched' && !confirm.checked) {
                 throw new Error('Confirm that this NWC connection has a spending limit in your wallet.');
+            }
+            publishBudget = {connection: input.value.trim(), dailyMsats: expected().dailyMsats, end: expected().end};
+        },
+        validatePublishData(data) {
+            if (!publishBudget || data.nwc.trim() !== publishBudget.connection
+                || data.dailyBudget !== publishBudget.dailyMsats || data.expire_at !== publishBudget.end) {
+                throw new Error('The wallet or campaign budget changed. Review it and publish again.');
             }
         }
     };

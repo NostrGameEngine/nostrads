@@ -39,7 +39,7 @@ public interface BidInputObject extends JSObject {
     String getNwc();
 
     @JSProperty
-    int getDailyBudget();
+    double getDailyBudget();
 
     @JSProperty
     double getMaxRoutingFeeMsats();
