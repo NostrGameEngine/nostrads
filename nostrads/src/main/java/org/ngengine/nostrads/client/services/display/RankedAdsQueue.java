@@ -67,6 +67,7 @@ public class RankedAdsQueue {
     private final AdTaxonomy taxonomy;
     private final Map<String, RankedAd> bidsCache;
     private final Adspace adspace;
+    private final ImageOrigins imageOrigins;
     final AtomicInteger refs = new AtomicInteger(1);
 
     private Instant newestBidTime = null;
@@ -80,6 +81,18 @@ public class RankedAdsQueue {
         @Nonnull Map<String, RankedAd> bidsCache,
         @Nonnull Adspace adspace
     ) {
+        this(taxonomy, pool, penaltyStorage, bidsCache, adspace, new ImageOrigins(ImageOrigins.DEFAULTS));
+    }
+
+    RankedAdsQueue(
+        AdTaxonomy taxonomy,
+        NostrPool pool,
+        PenaltyStorage penaltyStorage,
+        Map<String, RankedAd> bidsCache,
+        Adspace adspace,
+        ImageOrigins imageOrigins
+    ) {
+        this.imageOrigins = imageOrigins;
         this.taxonomy = taxonomy;
         this.pool = pool;
         this.penaltyStorage = penaltyStorage;
@@ -152,14 +165,11 @@ public class RankedAdsQueue {
                 logger.finer("Oldest bid time: " + oldestBidTime);
                 logger.finer("Currently newly loaded bids: " + rankedBids.size());
 
-                AsyncTask<List<RankedAd>> newOlderBids = fetchBids(
-                    List.of(filter.clone().until(oldestBidTime.plusMillis(2100))),
-                    null
-                );
+                AsyncTask<List<RankedAd>> newOlderBids = fetchPage(List.of(filter.clone().until(oldestBidTime)), null);
 
                 List<List<RankedAd>> newBids;
                 if (rounds == 0) {
-                    AsyncTask<List<RankedAd>> newNewerBids = fetchBids(
+                    AsyncTask<List<RankedAd>> newNewerBids = fetchPage(
                         List.of(filter.clone().since(newestBidTime.minusMillis(2100))),
                         null
                     );
@@ -172,18 +182,21 @@ public class RankedAdsQueue {
                     logger.finer("Loaded " + newBids.get(0).size() + " older bids");
                 }
 
-                // merge and find olderst and newest bid times
-                for (int i = 0; i < 2; i++) {
-                    if (newBids.size() <= i) continue;
-                    for (RankedAd r : newBids.get(i)) {
+                // Advance even when an entire page comes from unsupported image hosts.
+                // Nostr's until bound is inclusive and timestamps have second precision.
+                for (List<RankedAd> page : newBids) {
+                    for (RankedAd r : page) {
                         AdBidEvent bid = r.get();
+                        Instant created = bid.getCreatedAt();
+                        if (created.isAfter(newestBidTime)) newestBidTime = created;
+                        if (!created.isAfter(oldestBidTime)) oldestBidTime = created.minusSeconds(1);
 
                         try {
-                            // check if bid is targeting this specific space
-                            if (!isTargetingThisSpace(bid)) {
-                                logger.finer("Skipping bid: " + bid.getId() + " not targeting this space: " + adspace);
-                                continue; // skip bids not targeting this space
-                            }
+                            if (!isTargetingThisSpace(bid)) continue;
+                            // Resolve newer revisions before excluding unsupported images, so
+                            // a changed creative cannot leave its old version in the queue.
+                            mergeReplaceableBid(mergedBids, r);
+                            if (!imageOrigins.accepts(bid)) continue;
 
                             // load penalty for the bid
                             try {
@@ -199,16 +212,6 @@ public class RankedAdsQueue {
                                 logger.finest("Adding bid: " + bid.getId() + " with score: " + r.getBaseScore());
                                 goodRanks++;
                             }
-                            if (newestBidTime == null || bid.getCreatedAt().isAfter(newestBidTime)) {
-                                newestBidTime = bid.getCreatedAt();
-                                logger.finest("New newest bid time: " + newestBidTime);
-                            }
-                            if (oldestBidTime == null || bid.getCreatedAt().isBefore(oldestBidTime)) {
-                                oldestBidTime = bid.getCreatedAt();
-                                logger.finest("New oldest bid time: " + oldestBidTime);
-                            }
-                            mergeReplaceableBid(mergedBids, r);
-                            logger.finest("Merged bid: " + bid.getId() + ", total: " + mergedBids.size());
                         } catch (Exception e) {
                             logger.log(Level.WARNING, "Error processing bid: " + bid.getId(), e);
                         }
@@ -219,6 +222,7 @@ public class RankedAdsQueue {
                 rounds++;
             }
 
+            mergedBids.removeIf(ad -> !imageOrigins.accepts(ad.get()));
             // sort
             logger.finer("Sort bids by score, total loaded: " + mergedBids.size());
             mergedBids.sort((a, b) -> {
@@ -311,6 +315,14 @@ public class RankedAdsQueue {
      *
      */
     public AsyncTask<List<RankedAd>> fetchBids(List<NostrFilter> filters, NostrPoolFetchPolicy fetchPolicy) {
+        return fetchPage(filters, fetchPolicy)
+            .then(bids -> {
+                bids.removeIf(ad -> !imageOrigins.accepts(ad.get()));
+                return bids;
+            });
+    }
+
+    private AsyncTask<List<RankedAd>> fetchPage(List<NostrFilter> filters, NostrPoolFetchPolicy fetchPolicy) {
         // we will use the maximum limit from the filter to autogenerate a fetch policy if one is not provided
         int maxLimit = 0;
         for (NostrFilter filter : filters) {
@@ -319,7 +331,7 @@ public class RankedAdsQueue {
             }
         }
 
-        AsyncTask<List<RankedAd>> nn = pool
+        return pool
             .fetch(
                 filters,
                 fetchPolicy != null
@@ -346,15 +358,12 @@ public class RankedAdsQueue {
                         synchronized (bidsCache) {
                             rbid = bidsCache.computeIfAbsent(id, k -> new RankedAd(bid));
                         }
-                        if (bids != null) {
-                            bids.add(rbid);
-                        }
+                        bids.add(rbid);
                     } catch (Exception e) {
                         logger.log(Level.WARNING, "Error processing event: " + event.getId(), e);
                     }
                 }
                 return bids;
             });
-        return nn;
     }
 }

@@ -2,8 +2,7 @@ import NostrAds from './nostrads-client.js';
 
 NostrAds({
     devMode: true,
-    appKey: "npub13rugy09zg5pssxtjfvgkhjjzkx8swpvwr7e2gymnr2jp2ltveeqs88pjk4",
-    allowedImageOrigins: ["https://blossom.primal.net", "https://blossom.band"]
+    appKey: "npub13rugy09zg5pssxtjfvgkhjjzkx8swpvwr7e2gymnr2jp2ltveeqs88pjk4"
 });
 
 const slots = [

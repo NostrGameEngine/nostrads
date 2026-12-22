@@ -41,12 +41,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import org.ngengine.blossom4j.BlossomAuth;
-import org.ngengine.blossom4j.BlossomEndpoint;
 import org.ngengine.blossom4j.BlossomPool;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostr4j.utils.UniqueId;
+import org.ngengine.nostrads.client.AdNetwork;
 import org.ngengine.nostrads.client.advertiser.AdvertiserClient;
 import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.types.AdActionType;
@@ -88,10 +87,7 @@ public class AdvertiserClientWrapper extends NostrAds {
     protected void init() {
         if (!super.init(relays, auth)) return;
         this.advClient = new AdvertiserClient(pool, signer, taxonomy);
-        this.blossomPool = new BlossomPool(new BlossomAuth(signer));
-        for (String server : blossomEndpoints) {
-            this.blossomPool.ensureEndpoint(new BlossomEndpoint(server));
-        }
+        this.blossomPool = AdNetwork.openBlossomPool(signer, Arrays.asList(blossomEndpoints));
     }
 
     @JSExport

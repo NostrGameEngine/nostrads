@@ -48,6 +48,7 @@ import org.ngengine.nostr4j.NostrRelay;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.signer.NostrKeyPairSigner;
+import org.ngengine.nostrads.client.AdNetwork;
 import org.ngengine.nostrads.client.services.display.ModerationLabels;
 import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.types.AdTaxonomy;
@@ -72,10 +73,10 @@ public class TestModerationRelay {
             SignedNostrEvent yes = label(moderator, bid.getId(), "approve", now);
             SignedNostrEvent no = label(moderator, bid.getId(), "reject", now.plusSeconds(1));
             try (FakeRelay relay = new FakeRelay(yes.toMap())) {
-                NostrPool pool = new NostrPool();
+                NostrPool pool = AdNetwork.openRelayPool(List.of("ws://127.0.0.1:" + relay.port()));
                 try {
-                    NostrRelay endpoint = new NostrRelay("ws://127.0.0.1:" + relay.port());
-                    pool.connectRelay(endpoint);
+                    assertEquals(1, pool.getRelays().size());
+                    NostrRelay endpoint = pool.getRelays().get(0);
                     long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
                     while (!endpoint.isConnected() && System.nanoTime() < deadline) Thread.sleep(25);
                     assertTrue("relay connection timed out", endpoint.isConnected());
@@ -119,7 +120,7 @@ public class TestModerationRelay {
                     relay.additional = moderator.sign(second).await().toMap();
                     assertFalse("ambiguous rule approved", perRule.apply(bid).await());
                 } finally {
-                    pool.close();
+                    AdNetwork.closeRelayPool(pool);
                 }
             }
         } finally {

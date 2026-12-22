@@ -20,6 +20,7 @@ const pages = [
     ['index', 'Overview', 'Start here'],
     ['web', 'Web & JavaScript', 'Integration'],
     ['java', 'Java', 'Integration'],
+    ['network', 'Relays & Blossom', 'Integration'],
     ['moderation', 'Moderation labels', 'Integration'],
     ['clicks', 'Click confirmation', 'Operations'],
     ['delegate', 'Run a delegate', 'Operations'],

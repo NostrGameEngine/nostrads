@@ -8,9 +8,10 @@ Start with the Nostr profile that should receive payments. Publish a Lightning a
 
 - **[Web & JavaScript](web.html)** — Generate a script and a container, or control placements directly from your own JavaScript.
 - **[Java](java.html)** — Register an ad space, render a creative in your UI and handle a click.
+- **[Relays & Blossom](network.html)** — Choose where to publish campaigns and which servers may deliver images.
 - **[Moderation labels](moderation.html)** — Choose a signer and the label values your placement accepts.
 
-## What happens on a click
+## How it works
 
 1. The client finds signed bids that fit the placement and checks any moderation rules.
 2. It offers the space to a delegate. After acceptance the client renders one creative.

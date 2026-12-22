@@ -20,7 +20,11 @@ const clear = label(2, 'clear');
 
 async function run(runtime, name, labels, expected, enabled = true, options = {}, extraTags = []) {
     const page = await runtime.browser.newPage();
-    const candidate = extraTags.length ? sign(3, 30100, [...bid.tags, ...extraTags], bid.content) : bid;
+    const {imageUrl, allowedImageOrigins, nextPage, ...placement} = options;
+    const candidate = imageUrl
+        ? sign(3, 30100, bid.tags.map(tag => tag[0] === 'm' ? ['m', 'image/png'] : tag),
+            JSON.stringify({...JSON.parse(bid.content), payload: imageUrl}))
+        : extraTags.length ? sign(3, 30100, [...bid.tags, ...extraTags], bid.content) : bid;
     const bidQueries = [];
     const queries = [];
     const offers = [];
@@ -34,7 +38,11 @@ async function run(runtime, name, labels, expected, enabled = true, options = {}
                 for (const filter of filters) {
                     if (filter.kinds?.includes(30100)) {
                         bidQueries.push(filter);
-                        send('EVENT', id, candidate);
+                        if (nextPage && filter.until < candidate.created_at) {
+                            send('EVENT', id, nextPage);
+                        } else {
+                            send('EVENT', id, candidate);
+                        }
                     }
                     if (filter.kinds?.includes(1985)) {
                         queries.push(filter);
@@ -51,9 +59,9 @@ async function run(runtime, name, labels, expected, enabled = true, options = {}
     try {
         await page.route('**/fixture.html', r => r.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><title>Placement</title>' }));
         await page.goto(runtime.base + '/fixture.html');
-        await page.evaluate(async ({moderator, enabled, app, options}) => {
+        await page.evaluate(async ({moderator, enabled, app, options, allowedImageOrigins}) => {
             const {default: api} = await import('/src/console/nostr-ads.js');
-            const client = api.newDisplayClient(['wss://relay.example.org'], api.generatePrivateKey(), () => {});
+            const client = api.newDisplayClient(['wss://relay.example.org'], api.generatePrivateKey(), () => {}, allowedImageOrigins);
             const slot = {
                 appKey: app, priceSlot: 'BTC1_000', width: 256, height: 256,
                 mimeTypes: ['text/plain'], languages: [], category: [], advertisersWhitelist: [],
@@ -63,7 +71,7 @@ async function run(runtime, name, labels, expected, enabled = true, options = {}
             await client.registerAdspace(slot);
             window.outcome = '';
             client.loadAd(slot, () => {}).catch(error => { window.outcome = String(error); });
-        }, {moderator, enabled, app: bid.pubkey, options});
+        }, {moderator, enabled, app: bid.pubkey, options: placement, allowedImageOrigins});
         let outcome = '';
         for (let i = 0; i < 250 && !offers.length && !errors.length; i++) {
             await page.waitForTimeout(100);
@@ -77,6 +85,10 @@ async function run(runtime, name, labels, expected, enabled = true, options = {}
             assert.deepEqual(filter['#l']?.sort(), options.languages?.slice().sort());
         }
         assert.equal(offers.length, expected ? 1 : 0, name + ': ' + outcome);
+        if (nextPage) {
+            assert(bidQueries.some(filter => filter.until < candidate.created_at), 'did not advance the relay query');
+            assert(offers[0].tags.some(tag => tag[0] === 'd' && tag[1] === nextPage.id), 'did not select the older ad');
+        }
         assert.equal(queries.length > 0, enabled, name + ': ' + outcome);
         if (enabled) {
             assert.deepEqual(queries[0].authors, [moderator]);
@@ -90,6 +102,18 @@ async function run(runtime, name, labels, expected, enabled = true, options = {}
 }
 
 export async function testModeration(runtime) {
+    const image = {mimeTypes: ['image/png'], imageUrl: 'https://image.nostr.build/ad.png'};
+    const other = {...image, imageUrl: 'https://other.example/ad.png'};
+    const custom = {allowedImageOrigins: ['https://other.example']};
+    await run(runtime, 'default image origin', [], true, false, image);
+    await run(runtime, 'unlisted image', [], false, false, other);
+    const nextPage = sign(3, 30100, bid.tags.map(tag => tag[0] === 'd' ? ['d', 'older'] : tag), bid.content, now - 60);
+    await run(runtime, 'advance past unsupported images', [], true, false,
+        {...other, mimeTypes: ['text/plain', 'image/png'], nextPage});
+    await run(runtime, 'custom image origin', [], true, false, {...other, ...custom});
+    await run(runtime, 'custom list replaces defaults', [], false, false, {...image, ...custom});
+    await run(runtime, 'empty list skips image bids', [], false, false, {...image, allowedImageOrigins: []});
+    await run(runtime, 'empty list accepts text', [], true, false, {allowedImageOrigins: []});
     await run(runtime, 'disabled sends no label query', [], true, false);
     await run(runtime, 'batch includes the exact bid', [clear], true);
     await run(runtime, 'missing label', [], false);

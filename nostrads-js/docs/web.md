@@ -43,13 +43,17 @@ From the repository root, run `./gradlew :nostrads-js:packJsClient` with Node.js
     worker: '/ads/nostrads-worker.js',
     relays: ['wss://relay.ngengine.org', 'wss://relay2.ngengine.org'],
     mimeTypes: ['text/plain', 'image/png', 'image/jpeg'],
-    allowedImageOrigins: ['https://blossom.primal.net']
+    allowedImageOrigins: ['https://blossom.band', 'https://image.nostr.build']
   });
   window.addEventListener('pagehide', () => dispose(), {once: true});
 </script>
 ```
 
-The class name is exactly `nostr-ddspace`. The client measures the visible box and observes new placements. Call `dispose()` when removing the view. Give the worker a same-origin URL. Images are restricted to the current origin and the exact HTTPS origins you explicitly allow.
+Both network options are optional. Omit `relays` and `allowedImageOrigins` to use the [public defaults](network.html). In the example above, the client connects only to the two NGE relays and accepts images only from Blossom Band and its delivery host. The generated website snippet uses the hosted site's settings. For your own server lists, use the self-hosted client.
+
+The class name is exactly `nostr-ddspace`. The client measures the visible box and observes new placements. Call `dispose()` when removing the view. Give the worker a same-origin URL. Use exact HTTPS origins in `allowedImageOrigins`, or use `[]` for text only. The client skips other image ads before it makes an offer. Click destinations are independent.
+
+Image servers must support CORS and serve the image directly. The browser omits cookies and the referrer and rejects redirects. Allow the chosen hosts in `connect-src` and `blob:` in `img-src`. An approved image server can still see the viewer’s IP address.
 
 ## Verify image bytes
 

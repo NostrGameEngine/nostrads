@@ -68,8 +68,16 @@ task browserRendererTest(type: Exec) {
     commandLine 'bash', 'scripts/test-browser-renderer.sh'
 }
 
-task browserPublicationTest(type: Exec) {
+task browserUploadTest(type: Exec) {
     dependsOn packJsClient
+    mustRunAfter browserRendererTest
+    group = 'verification'
+    description = 'Checks Blossom uploads and client network defaults with offline servers'
+    commandLine 'node', 'scripts/test-browser.mjs', 'upload'
+}
+
+task browserPublicationTest(type: Exec) {
+    dependsOn browserUploadTest
     mustRunAfter browserRendererTest
     group = 'verification'
     description = 'Checks compiled publication callbacks with an offline fake relay'

@@ -11,6 +11,7 @@ async function testDocumentation(runtime, page) {
     const spec = await readFile(resolve(moduleRoot, '../NIP-AD.md'), 'utf8');
     assert.equal(await (await fetch(root + 'protocol.md')).text(), spec);
     await page.goto(root);
+    await page.getByRole('heading', {name: 'How it works', exact: true}).waitFor();
     const chapters = await page.locator('#chapters a').evaluateAll(nodes => nodes.map(a => a.href));
     for (const chapter of chapters) {
         assert((await page.goto(chapter)).ok(), chapter);
@@ -22,6 +23,14 @@ async function testDocumentation(runtime, page) {
         if (chapter.endsWith('/web.html')) {
             const snippet = await page.locator('code.language-html').first().textContent();
             assert(snippet.includes(manifest.file) && snippet.includes(manifest.integrity));
+        }
+        if (chapter.endsWith('/network.html')) {
+            const config = await (await fetch(runtime.base + '/src/console/config.json')).json();
+            const main = await page.locator('article').textContent();
+            for (const address of [...config.default_relays, ...config.default_blossom_relays,
+                ...Object.values(config.blossom_image_origins).flat()]) {
+                assert(main.includes(address), 'missing network default in the guide: ' + address);
+            }
         }
         if (chapter.endsWith('/java.html')) {
             assert(await page.locator('.language-java .hljs-keyword').count() > 0);
@@ -58,7 +67,7 @@ export async function testSite(runtime, page) {
                     imageUrl
                 )},link:'https://example.com',description:'Network fixture',call_to_action:'Open'}),
                 tags:[['m',text ? 'text/plain' : 'image/png'],['k','click']]
-            }, 'fixture-' + request.args[0].uid]);
+            }, 'fixture-' + request.args[0].uid, text ? null : ${JSON.stringify(imageUrl)}]);
             }
         };
         self.addEventListener('message', event => {
@@ -66,6 +75,7 @@ export async function testSite(runtime, page) {
             if (request.type !== 'invoke') return;
             self.invocations.push(request);
             if (request.method === 'loadAd') pending.push(request);
+            else if (request.method === 'initDisplay') reply(request, request.args[0].allowedImageOrigins);
             else reply(request, true);
         });
     `,
@@ -122,7 +132,7 @@ export async function testSite(runtime, page) {
     assert(
         await page
             .locator('#demo-placements .nostr-ddspace')
-            .evaluateAll((slots, url) => slots.every((e) => e.style.backgroundImage.includes(url)), imageUrl)
+            .evaluateAll(slots => slots.every(e => e.style.backgroundImage.includes('blob:')))
     );
     assert.equal(
         (await worker.evaluate(() => self.invocations)).filter((x) => x.method === 'confirmAd').length,
@@ -205,6 +215,22 @@ export async function testSite(runtime, page) {
     );
     const consoleConfig = JSON.parse(await readFile(resolve(moduleRoot, 'src/console/config.json'), 'utf8'));
     assert.equal(consoleConfig.testmode, false, 'public console defaults to test mode');
+    const defaults = await page.evaluate(async () => {
+        const {default: api} = await import('/src/console/nostr-ads.js');
+        const client = api.newDisplayClient([], api.generatePrivateKey(), () => {});
+        const origins = client.allowedImageOrigins;
+        client.close();
+        return {
+            relays: Array.from(api.defaultRelays()),
+            servers: Array.from(api.defaultBlossomServers()),
+            origins
+        };
+    });
+    assert.deepEqual(defaults.relays, consoleConfig.default_relays);
+    assert.deepEqual(defaults.servers, consoleConfig.default_blossom_relays);
+    const endpoints = consoleConfig.default_blossom_relays;
+    const cdns = endpoints.flatMap(origin => consoleConfig.blossom_image_origins[origin] ?? []);
+    assert.deepEqual(defaults.origins.sort(), [...new Set([...endpoints, ...cdns])].sort());
     await page.locator('#settings').click();
     await page.locator('#settings-dialog[open]').waitFor();
     assert.deepEqual(
@@ -245,6 +271,23 @@ export async function testSite(runtime, page) {
         { relays: ['wss://custom.example'], images: ['https://custom.example'] },
         'custom settings should not inherit unselected upload providers or their CDNs'
     );
+    const save = page.locator('#settings-dialog button[type="submit"]');
+    await page.locator('#relay-set-textarea').fill('wss://my.example/ads');
+    await page.locator('#blossom-set-textarea').fill('http://media.example');
+    const invalid = page.waitForEvent('dialog').then(async alert => {
+        const message = alert.message();
+        await alert.accept();
+        return message;
+    });
+    await save.click();
+    assert.match(await invalid, /https:/);
+    assert(await page.locator('#settings-dialog').isVisible());
+    await page.locator('#blossom-set-textarea').fill('https://media.example');
+    await save.click();
+    await page.waitForFunction(() => !document.querySelector('#settings-dialog'));
+    await page.locator('#settings').click();
+    assert.equal(await page.locator('#relay-set-textarea').inputValue(), 'wss://my.example/ads');
+    assert.equal(await page.locator('#blossom-set-textarea').inputValue(), 'https://media.example');
     await page.locator('#restore-defaults').click();
     assert.deepEqual(
         (await page.locator('#relay-set-textarea').inputValue()).split('\n'),
@@ -254,11 +297,15 @@ export async function testSite(runtime, page) {
         (await page.locator('#blossom-set-textarea').inputValue()).split('\n'),
         consoleConfig.default_blossom_relays
     );
-    await page.locator('#settings-dialog button[type="submit"]').click();
+    await save.click();
     await page.waitForFunction(() => !document.querySelector('#settings-dialog'));
     await page.evaluate(async () => {
         const { default: ads } = await import('/src/console/nostr-ads.js');
         const { login } = await import('/src/console/components/session.js');
+        const { localStorageKey } = await import('/src/console/components/options.js');
+        for (const key of ['relays', 'blossom']) {
+            if (localStorage.getItem(await localStorageKey(key)) !== null) throw new Error('Defaults were saved as overrides');
+        }
         window.nostr = { getPublicKey: async () => ads.getPublicKey('0'.repeat(63) + '1') };
         await login('extension', '', '', []);
     });

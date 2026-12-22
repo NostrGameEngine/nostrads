@@ -73,8 +73,14 @@ try {
     const context = await runtime.browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.message));
-    await context.route(imageUrl, async (route) =>
-        route.fulfill({ contentType: 'image/png', body: await readFile(resolve(moduleRoot, 'src/imgs/mark.png')) })
+    const deliveryUrl = imageUrl.replace('https://blossom.band/', 'https://image.nostr.build/resp/orig/');
+    await context.route(imageUrl, route => route.abort());
+    await context.route(deliveryUrl, async (route) =>
+        route.fulfill({
+            contentType: 'image/png',
+            headers: { 'Access-Control-Allow-Origin': '*' },
+            body: await readFile(resolve(moduleRoot, 'src/imgs/mark.png')),
+        })
     );
     await context.routeWebSocket(/.*/, (socket) =>
         socket.onMessage((message) => {
@@ -104,6 +110,7 @@ try {
     await page.locator('.campaign-row').first().waitFor({ timeout: 40000 });
     assert.equal(await page.locator('#published-count').textContent(), '2');
     await page.waitForFunction(() => document.querySelector('.campaign-thumb img')?.naturalWidth > 0);
+    assert.match(await page.locator('.campaign-thumb img').first().getAttribute('src'), /^blob:/);
     assert.equal(
         await page.locator('.campaign-thumb .nostr-ddspace-call-to-action').count(),
         0,
@@ -119,7 +126,7 @@ try {
     );
     await page.locator('#open-preview').click();
     await page.waitForFunction(() =>
-        document.querySelector('#preview').style.backgroundImage.includes('https://blossom.band/')
+        document.querySelector('#preview').style.backgroundImage.includes('blob:')
     );
     assert((await page.locator('.creative-preview-dialog').boundingBox()).width >= 800, 'preview dialog is too small');
     await page.getByRole('button', { name: 'Close ad preview', exact: true }).click();

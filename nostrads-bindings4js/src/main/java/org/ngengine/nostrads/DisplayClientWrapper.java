@@ -39,6 +39,7 @@ import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostrads.client.services.PenaltyStorage;
 import org.ngengine.nostrads.client.services.display.AdsDisplayClient;
 import org.ngengine.nostrads.client.services.display.Adspace;
+import org.ngengine.nostrads.client.services.display.ImageOrigins;
 import org.ngengine.nostrads.client.services.display.ModerationLabels;
 import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.types.AdAspectRatio;
@@ -64,15 +65,28 @@ public class DisplayClientWrapper extends NostrAds {
     private PenaltyStorage penaltyStore;
     private final String[] relays;
     private final String auth;
+    private final ImageOrigins imageOrigins;
     private final InvalidateOfferCallback invalidateOffer;
     private final JavaContext ctx;
 
     @JSExport
-    public DisplayClientWrapper(String[] relays, String auth, InvalidateOfferCallback invalidateOffer) throws Exception {
+    public DisplayClientWrapper(
+        String[] relays,
+        String auth,
+        InvalidateOfferCallback invalidateOffer,
+        String[] allowedImageOrigins
+    ) throws Exception {
+        this.imageOrigins =
+            new ImageOrigins(allowedImageOrigins == null ? ImageOrigins.DEFAULTS : Arrays.asList(allowedImageOrigins));
         this.relays = relays;
         this.auth = auth;
         this.invalidateOffer = invalidateOffer;
         this.ctx = new JavaContext();
+    }
+
+    @JSExport
+    public String[] getAllowedImageOrigins() {
+        return imageOrigins.origins().toArray(new String[0]);
     }
 
     protected void init() {
@@ -88,7 +102,8 @@ public class DisplayClientWrapper extends NostrAds {
                 (neg, off, reason) -> {
                     logger.log(Level.INFO, "Invalidating offer: " + off.getId() + " for reason: " + reason);
                     invalidateOffer.accept(off.getId());
-                }
+                },
+                imageOrigins
             );
     }
 
@@ -136,7 +151,8 @@ public class DisplayClientWrapper extends NostrAds {
                                     },
                                     () -> {
                                         res.accept(false);
-                                    }
+                                    },
+                                    imageOrigins.imageUrl(bid)
                                 );
                             });
                     },

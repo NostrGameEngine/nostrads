@@ -1,4 +1,5 @@
 import NostrAds from '../nostr-ads.js';
+import { safeImageUrl } from '../ad-render.js';
 import { getSession } from './session.js';
 let configRequest;
 export function getConfig() {
@@ -46,25 +47,15 @@ async function getEndpoints(unit, configField, fallback) {
     } catch (error) {
         console.warn('Could not load network settings; using built-in defaults.', error);
     }
-    return fallback;
+    return Array.from(fallback());
 }
 
 export async function getRelays() {
-    return getEndpoints('relays', 'default_relays', [
-        'wss://relay.ngengine.org',
-        'wss://relay2.ngengine.org',
-        'wss://nostr.rblb.it',
-        'wss://relay.primal.net',
-        'wss://nos.lol',
-    ]);
+    return getEndpoints('relays', 'default_relays', NostrAds.defaultRelays);
 }
 
 export async function getBlossomEndpoints() {
-    return getEndpoints('blossom', 'default_blossom_relays', [
-        'https://blossom.band',
-        'https://blossom.azzamo.media',
-        'https://24242.io',
-    ]);
+    return getEndpoints('blossom', 'default_blossom_relays', NostrAds.defaultBlossomServers);
 }
 
 export async function getImageOrigins() {
@@ -83,31 +74,58 @@ export async function getImageOrigins() {
     return [...new Set(origins)];
 }
 
-export default async function showSettingsDialog(view, options) {
+// Preview only origins selected for this account, without changing the saved bid.
+export function previewImageUrl(value, origins) {
+    const safe = safeImageUrl(value, origins);
+    if (!safe) return null;
+    const session = getSession();
+    if (!session) return null;
+    return NostrAds.previewImageUrl(safe, session.pubkey, origins);
+}
+
+function readEndpoints(input, protocol) {
+    const endpoints = input.value.split('\n').map(line => line.trim()).filter(Boolean);
+    if (!endpoints.length) throw new Error('Enter at least one address in each list or restore defaults.');
+    for (const endpoint of endpoints) {
+        const url = new URL(endpoint);
+        if (!endpoint.startsWith(protocol + '//') || url.protocol !== protocol || !url.host ||
+            url.username || url.password || url.hash || /\s/.test(endpoint)) {
+            throw new Error('Enter a valid ' + protocol + '// address without credentials or a fragment.');
+        }
+    }
+    return [...new Set(endpoints)];
+}
+
+function saveEndpoints(key, endpoints, defaults) {
+    // Restoring defaults should also pick up future changes to the server list.
+    if (JSON.stringify(endpoints) === JSON.stringify(defaults)) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(endpoints));
+}
+
+export default async function showSettingsDialog(view) {
     let dialog = view.querySelector('#settings-dialog');
     if (!dialog) {
         dialog = document.createElement('dialog');
         dialog.id = 'settings-dialog';
         dialog.innerHTML = `
-        <h1>Settings</h1>
+            <h1>Settings</h1>
             <form method="dialog">
-            <div>
-                <h3>Nostr relays</h3>
-                <p>Enter a list of nostr relays, one per line:</p>
-                <textarea id="relay-set-textarea" rows="10" cols="50"></textarea>
-            </div>
-            <div>
-
-                <h3>Blossom servers</h3>
-                <p>Enter upload servers, one per line. Uploads are authorized with your Nostr key:</p>
-                <textarea id="blossom-set-textarea" rows="10" cols="50"></textarea>
-        </div>
-            </form>
-             <div class="dialog-buttons">
-                    <button type="submit">Save</button>
-                    <button type="button" id="restore-defaults">Restore defaults</button>
-                    <button type="reset">Cancel</button>
+                <div>
+                    <h3><label for="relay-set-textarea">Nostr relays</label></h3>
+                    <p>Enter one wss:// URL per line. Include a relay your delegate also reads.</p>
+                    <textarea id="relay-set-textarea" rows="8" cols="50"></textarea>
                 </div>
+                <div>
+                    <h3><label for="blossom-set-textarea">Blossom servers</label></h3>
+                    <p>Enter one HTTPS URL per line. Your Nostr key authorizes uploads to all listed servers.</p>
+                    <textarea id="blossom-set-textarea" rows="5" cols="50"></textarea>
+                </div>
+            </form>
+            <div class="dialog-buttons">
+                <button type="submit">Save</button>
+                <button type="button" id="restore-defaults">Restore defaults</button>
+                <button type="reset">Cancel</button>
+            </div>
         `;
         dialog.querySelector('#restore-defaults').addEventListener('click', async () => {
             const config = await getConfig();
@@ -115,33 +133,17 @@ export default async function showSettingsDialog(view, options) {
             dialog.querySelector('#relay-set-textarea').value = defaults.default_relays.join('\n');
             dialog.querySelector('#blossom-set-textarea').value = defaults.default_blossom_relays.join('\n');
         });
-        const submitButton = dialog.querySelector('button[type="submit"]');
-        submitButton.addEventListener('click', async (e) => {
+        dialog.querySelector('button[type="submit"]').addEventListener('click', async (e) => {
             e.preventDefault();
             try {
-                const textarea = dialog.querySelector('#relay-set-textarea');
-                const relays = textarea.value
-                    .split('\n')
-                    .map((line) => line.trim())
-                    .filter((line) => line);
-                console.log('Saving relays:', relays);
-                localStorage.setItem(await localStorageKey('relays'), JSON.stringify(relays));
-            } catch (e) {
-                console.error('Error saving relays:', e);
-                alert('Error saving relays: ' + e.message);
-                return;
-            }
-            try {
-                const textarea = dialog.querySelector('#blossom-set-textarea');
-                const blossomEndpoints = textarea.value
-                    .split('\n')
-                    .map((line) => line.trim())
-                    .filter((line) => line);
-                console.log('Saving blossom endpoints:', blossomEndpoints);
-                localStorage.setItem(await localStorageKey('blossom'), JSON.stringify(blossomEndpoints));
-            } catch (e) {
-                console.error('Error saving blossom endpoints:', e);
-                alert('Error saving blossom endpoints: ' + e.message);
+                const relays = readEndpoints(dialog.querySelector('#relay-set-textarea'), 'wss:');
+                const servers = readEndpoints(dialog.querySelector('#blossom-set-textarea'), 'https:');
+                const defaults = await getConfig();
+                const settings = defaults.testmode ? { ...defaults, ...defaults.testmode_config } : defaults;
+                saveEndpoints(await localStorageKey('relays'), relays, settings.default_relays);
+                saveEndpoints(await localStorageKey('blossom'), servers, settings.default_blossom_relays);
+            } catch (error) {
+                alert(error.message);
                 return;
             }
             dialog.close();

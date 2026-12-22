@@ -8,6 +8,15 @@ const runtime = await browserRuntime();
 try {
     const page = await runtime.browser.newPage({viewport:{width:1440,height:1000}});
     if (test === 'upload') {
+        const defaults = await (await fetch(runtime.base + '/src/console/config.json')).json();
+        const relays = new Set();
+        await page.routeWebSocket(/.*/, socket => {
+            relays.add(new URL(socket.url()).origin);
+            socket.onMessage(message => {
+                const [type, id] = JSON.parse(String(message));
+                if (type === 'REQ') socket.send(JSON.stringify(['EOSE', id]));
+            });
+        });
         const bytes = Buffer.from([1,2,3]);
         const hash = createHash('sha256').update(bytes).digest('hex');
         let fixture = {url:`https://cdn.example/${hash}.png`,sha256:hash,size:3,type:'image/png',uploaded:1};
@@ -27,6 +36,9 @@ try {
             try { return {descriptor:await window.uploadClient.uploadImage({imageData:new Uint8Array([1,2,3]),mimeType:'image/png'})}; }
             catch (error) { return {error:String(error)}; }
         });
+        // Let Playwright serve the fixtures, but prevent any live network traffic
+        // even if an endpoint or a route matcher changes.
+        await page.context().setOffline(true);
         const accepted = await upload();
         assert.equal(accepted.descriptor?.url, fixture.url, accepted.error);
         for (const invalid of [{...fixture,size:4}, {...fixture,url:`http://cdn.example/${hash}.png`},
@@ -35,6 +47,29 @@ try {
             assert((await upload()).error, 'invalid upload descriptor was accepted');
         }
         assert.equal(destinationRequests, 0, 'descriptor validation unexpectedly requested a CDN');
+        await page.evaluate(() => window.uploadClient.close());
+
+        assert.equal(relays.size, 0, 'an explicit empty relay list must stay empty');
+        const uploads = new Set();
+        await page.route(/^https:\/\//, async route => {
+            const {origin, pathname} = new URL(route.request().url());
+            if (pathname !== '/upload') return route.abort();
+            uploads.add(origin);
+            assert.deepEqual(route.request().postDataBuffer(), bytes);
+            await route.fulfill({status:201,contentType:'application/json',
+                body:JSON.stringify({url:origin + '/' + hash + '.png',sha256:hash,size:3,type:'image/png',uploaded:1}),
+                headers:{'Access-Control-Allow-Origin':'*'}});
+        });
+        await page.evaluate(async () => {
+            const {default: api} = await import('/src/console/nostr-ads.js');
+            window.uploadClient = api.newAdvertiserClient(undefined, '0'.repeat(63) + '1');
+        });
+        const response = await upload();
+        assert(response.descriptor, response.error);
+        for (let i = 0; i < 100 && (uploads.size < defaults.default_blossom_relays.length ||
+            relays.size < defaults.default_relays.length); i++) await page.waitForTimeout(50);
+        assert.deepEqual([...uploads].sort(), defaults.default_blossom_relays.slice().sort());
+        assert.deepEqual([...relays].sort(), defaults.default_relays.slice().sort());
         await page.evaluate(() => window.uploadClient.close());
     } else if (test !== 'site') {
         await page.goto(`${runtime.base}/browser-tests/${test}.html`);
@@ -76,6 +111,29 @@ try {
                     assert.match(rendered.error, /verify/);
                 }
             }
+
+            let redirected = 0;
+            await page.route('https://outside.example/**', route => {
+                redirected++;
+                return route.abort();
+            });
+            await page.route('https://media.example/redirect.png', route => route.fulfill({
+                status: 307,
+                headers: {Location: 'https://outside.example/banner.png', 'Access-Control-Allow-Origin': '*'}
+            }));
+            const failed = await page.evaluate(async () => {
+                const {default: renderer} = await import('/src/console/ad-render.js');
+                const target = document.createElement('div');
+                return new Promise(resolve => {
+                    renderer.render(target, {
+                        payload: 'https://media.example/redirect.png', mimeType: 'image/png',
+                        link: 'https://example.com', actionType: 'click'
+                    }, () => resolve(false), () => resolve(true), {allowedImageOrigins: ['https://media.example']});
+                    setTimeout(() => resolve(false), 3000);
+                });
+            });
+            assert(failed, 'redirected image was not rejected');
+            assert.equal(redirected, 0, 'the browser contacted the redirect destination');
 
             // Real browser input is distinct from dispatchEvent()/element.click().
             await page.evaluate(async () => {

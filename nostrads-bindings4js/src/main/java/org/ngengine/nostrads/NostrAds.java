@@ -32,10 +32,10 @@
 package org.ngengine.nostrads;
 
 import java.io.Closeable;
+import java.util.Arrays;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.ngengine.nostr4j.NostrPool;
-import org.ngengine.nostr4j.NostrRelay;
 import org.ngengine.nostr4j.keypair.NostrKeyPair;
 import org.ngengine.nostr4j.keypair.NostrPrivateKey;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
@@ -43,8 +43,8 @@ import org.ngengine.nostr4j.nip01.Nip01;
 import org.ngengine.nostr4j.signer.NostrKeyPairSigner;
 import org.ngengine.nostr4j.signer.NostrNIP07Signer;
 import org.ngengine.nostr4j.signer.NostrSigner;
+import org.ngengine.nostrads.client.AdNetwork;
 import org.ngengine.nostrads.protocol.types.AdTaxonomy;
-import org.ngengine.nostrads.security.VerifiedNostrPool;
 import org.ngengine.nostrads.types.Nip01Callback;
 import org.ngengine.nostrads.types.PublicKeyCallback;
 import org.ngengine.platform.teavm.TeaVMJsConverter;
@@ -64,7 +64,7 @@ public abstract class NostrAds implements Closeable {
         closed = true;
         if (!initialized) return;
         initialized = false;
-        if (pool != null) pool.close();
+        if (pool != null) AdNetwork.closeRelayPool(pool);
     }
 
     protected NostrAds() throws Exception {
@@ -77,10 +77,7 @@ public abstract class NostrAds implements Closeable {
             if (initialized) return false;
             signer = getSigner(auth);
 
-            pool = new VerifiedNostrPool();
-            for (int i = 0; i < relays.length; i++) {
-                pool.connectRelay(new NostrRelay(relays[i]));
-            }
+            pool = AdNetwork.openRelayPool(Arrays.asList(relays));
 
             taxonomy = new AdTaxonomy();
             initialized = true;

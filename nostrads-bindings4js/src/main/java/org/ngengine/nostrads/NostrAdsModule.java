@@ -31,8 +31,11 @@
 
 package org.ngengine.nostrads;
 
+import java.util.Arrays;
 import org.ngengine.nostr4j.keypair.NostrPrivateKey;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
+import org.ngengine.nostrads.client.AdNetwork;
+import org.ngengine.nostrads.client.services.display.ImageOrigins;
 import org.ngengine.nostrads.types.AdShowCallback;
 import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.teavm.TeaVMPlatform;
@@ -60,6 +63,16 @@ public class NostrAdsModule {
     }
 
     @JSExport
+    public static String[] defaultRelays() {
+        return AdNetwork.DEFAULT_RELAYS.toArray(new String[0]);
+    }
+
+    @JSExport
+    public static String[] defaultBlossomServers() {
+        return AdNetwork.DEFAULT_BLOSSOM_SERVERS.toArray(new String[0]);
+    }
+
+    @JSExport
     public static String generatePrivateKey() {
         initPlatform();
         return NostrPrivateKey.generate().asHex();
@@ -69,6 +82,12 @@ public class NostrAdsModule {
     public static String getPublicKey(String privateKey) {
         initPlatform();
         return NostrPrivateKey.fromHex(privateKey).getPublicKey().asHex();
+    }
+
+    @JSExport
+    public static String previewImageUrl(String payload, String author, String[] origins) {
+        initPlatform();
+        return new ImageOrigins(Arrays.asList(origins)).imageUrl(payload, NostrPublicKey.fromHex(author));
     }
 
     @JSExport

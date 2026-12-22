@@ -33,6 +33,7 @@ package org.ngengine.nostrads.client.services.display;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import java.util.Collection;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -71,6 +72,7 @@ public class AdsDisplayClient extends AbstractAdService {
     private final Map<String, RankedAd> bidsCache = new WeakHashMap<>();
     private final Map<Adspace, RankedAdsQueue> queues = new ConcurrentHashMap<>();
     private final PenaltyStorage penaltyStorage;
+    private final ImageOrigins imageOrigins;
     private int penaltyIncrease = 1; // default penalty increase for failed negotiations
     private final RefreshAdspaceCallback refreshCallback;
 
@@ -88,10 +90,44 @@ public class AdsDisplayClient extends AbstractAdService {
         @Nonnull PenaltyStorage penaltyStorage,
         @Nonnull RefreshAdspaceCallback refreshCallback
     ) {
+        this(pool, signer, taxonomy, penaltyStorage, refreshCallback, ImageOrigins.DEFAULTS);
+    }
+
+    /**
+     * Creates a client with a replacement list of trusted HTTPS image origins.
+     * Pass an empty collection to accept only text ads.
+     */
+    public AdsDisplayClient(
+        @Nonnull NostrPool pool,
+        @Nonnull NostrSigner signer,
+        @Nullable AdTaxonomy taxonomy,
+        @Nonnull PenaltyStorage penaltyStorage,
+        @Nonnull RefreshAdspaceCallback refreshCallback,
+        @Nonnull Collection<String> allowedImageOrigins
+    ) {
+        this(pool, signer, taxonomy, penaltyStorage, refreshCallback, new ImageOrigins(allowedImageOrigins));
+    }
+
+    /**
+     * Creates a client using an existing, immutable image policy.
+     */
+    public AdsDisplayClient(
+        @Nonnull NostrPool pool,
+        @Nonnull NostrSigner signer,
+        @Nullable AdTaxonomy taxonomy,
+        @Nonnull PenaltyStorage penaltyStorage,
+        @Nonnull RefreshAdspaceCallback refreshCallback,
+        @Nonnull ImageOrigins imageOrigins
+    ) {
         super(pool, signer, taxonomy);
+        this.imageOrigins = java.util.Objects.requireNonNull(imageOrigins);
         this.penaltyStorage = penaltyStorage;
         this.refreshCallback = refreshCallback;
         startService();
+    }
+
+    public ImageOrigins getImageOrigins() {
+        return imageOrigins;
     }
 
     /**
@@ -112,7 +148,7 @@ public class AdsDisplayClient extends AbstractAdService {
             adspace,
             (k, v) -> {
                 if (v == null) {
-                    return new RankedAdsQueue(getTaxonomy(), getPool(), penaltyStorage, bidsCache, adspace);
+                    return new RankedAdsQueue(getTaxonomy(), getPool(), penaltyStorage, bidsCache, adspace, imageOrigins);
                 } else {
                     v.refs.incrementAndGet();
                     return v;
@@ -349,6 +385,9 @@ public class AdsDisplayClient extends AbstractAdService {
     ) {
         if (isClosed()) {
             throw new IllegalStateException("AdClient is closing");
+        }
+        if (!imageOrigins.accepts(bid)) {
+            return AsyncTask.failed(new IllegalArgumentException("Unsupported image origin"));
         }
         OffererNegotiationHandler negotiation = new OffererNegotiationHandler(
             appKey,

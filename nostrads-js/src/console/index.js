@@ -1,9 +1,10 @@
-import { safeLinkUrl, safeImageUrl } from './ad-render.js';
+import { fetchImage, safeLinkUrl } from './ad-render.js';
 import showSettingsDialog, {
     getConfig,
     getRelays,
     getBlossomEndpoints,
     getImageOrigins,
+    previewImageUrl,
 } from './components/options.js';
 import showLogin from './components/login.js';
 import { getAds } from './components/adstore.js';
@@ -223,16 +224,22 @@ function textCell(value, className) {
 function thumbnail(item, origins) {
     const preview = document.createElement('span');
     preview.className = 'campaign-thumb';
-    const url = item.format === 'image' ? safeImageUrl(item.content.payload, origins) : null;
+    const url = item.format === 'image' ? previewImageUrl(item.content.payload, origins) : null;
     if (url) {
         const image = document.createElement('img');
-        image.src = url;
         image.alt = '';
-        image.referrerPolicy = 'no-referrer';
-        image.addEventListener('error', () => {
-            preview.textContent = 'Image unavailable';
-        });
         preview.append(image);
+        const unavailable = () => { preview.textContent = 'Image unavailable'; };
+        fetchImage(url).then(blob => {
+            if (!preview.isConnected) return;
+            const source = URL.createObjectURL(blob);
+            image.onload = () => URL.revokeObjectURL(source);
+            image.onerror = () => {
+                URL.revokeObjectURL(source);
+                unavailable();
+            };
+            image.src = source;
+        }).catch(unavailable);
     } else {
         preview.textContent = item.format === 'text' ? 'Aa' : 'Image unavailable';
     }

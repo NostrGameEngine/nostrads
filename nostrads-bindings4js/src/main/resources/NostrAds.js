@@ -5,9 +5,9 @@ const { AdvertiserClientWrapper, DisplayClientWrapper, generatePrivateKey, getPu
 
 const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
     const ads = new AdvertiserClientWrapper(
-        relays,
+        relays ?? _Binds.defaultRelays(),
         auth,
-        blossomEndpoints
+        blossomEndpoints ?? _Binds.defaultBlossomServers()
     );
     return {
         close: () => ads.close(),
@@ -97,15 +97,16 @@ const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
 
 
 
-const newDisplayClient = function (relays, auth, onInvalidatedAd) {
-    const ads = new DisplayClientWrapper(
-        relays,
-        auth,
-        onInvalidatedAd
-    );
+const newDisplayClient = function (relays, auth, onInvalidatedAd, allowedImageOrigins = null) {
+    if (allowedImageOrigins !== null && (!Array.isArray(allowedImageOrigins) ||
+        !allowedImageOrigins.every(origin => typeof origin === 'string'))) {
+        throw new TypeError('Expected an array of HTTPS image origins');
+    }
+    const ads = new DisplayClientWrapper(relays ?? _Binds.defaultRelays(), auth, onInvalidatedAd, allowedImageOrigins);
 
     return {
         close: () => ads.close(),
+        allowedImageOrigins: Array.from(ads.getAllowedImageOrigins()),
         registerAdspace: async (adspaceInput) => {
             ads.registerAdspace(adspaceInput);
         },
@@ -116,9 +117,7 @@ const newDisplayClient = function (relays, auth, onInvalidatedAd) {
             return new Promise((resolve, reject) => {
                 // TeaVM converts JS arrays before entering Java. An omitted array must be null.
                 const input = {...adspaceInput, moderatorRules: adspaceInput.moderatorRules ?? null};
-                ads.loadAd(input, (id ,bid,confirm,cancel)=>{
-                    return onShow(id,bid,confirm,cancel);
-                }, (msg)=>{
+                ads.loadAd(input, onShow, (msg)=>{
                     resolve();
                 }, (error) => {
                     reject(error);
@@ -147,7 +146,10 @@ export const newConsoleNetwork = () => {
 };
 
 export default {
+    defaultRelays: _Binds.defaultRelays,
+    defaultBlossomServers: _Binds.defaultBlossomServers,
     newSignerSession,
+    previewImageUrl: _Binds.previewImageUrl,
     newConsoleNetwork,
     newAdvertiserClient,
     newDisplayClient,

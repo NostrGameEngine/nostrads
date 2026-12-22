@@ -141,23 +141,20 @@ async function getInput(el, globalOptions) {
 }
 
 
-const spacesList = Object.create(null);
-let spaceGeneration = 0;
-
-async function prepareSpace(el, globalOptions, timeout) {
+async function prepareSpace(el, client, timeout) {
+    const {executor, spacesList, globalOptions} = client;
+    if (client.closed) return;
     await new Promise(resolve => requestAnimationFrame(resolve));
     const retryDelay = timeout ? Math.floor(Math.min(timeout * 1.8, 20000)) : 1500;
     let props = null;
     try {
         const adspaceInput = await getInput(el, globalOptions);
-        if (!adspaceInput || !el.isConnected) return;
+        if (client.closed || !adspaceInput || !el.isConnected) return;
 
-        const generation = ++spaceGeneration;
         const previous = spacesList[adspaceInput.uid];
         const exists = !!previous;
         previous?.[2]?.dispose?.();
         props = {
-            generation,
             offerId: null,
             retryTimer: null,
             renderDisposers: [],
@@ -177,14 +174,14 @@ async function prepareSpace(el, globalOptions, timeout) {
             if (!isCurrent() || props.retryTimer !== null) return;
             props.retryTimer = setTimeout(() => {
                 props.retryTimer = null;
-                if (isCurrent()) prepareSpace(el, globalOptions, retryDelay);
+                if (isCurrent()) prepareSpace(el, client, retryDelay);
             }, retryDelay);
         };
 
         if (!exists) await executor.invoke("registerAdspace", adspaceInput);
         if (!isCurrent()) return;
 
-        const [ad, offerId] = await executor.invoke("loadAd", adspaceInput);
+        const [ad, offerId, imageUrl] = await executor.invoke("loadAd", adspaceInput);
         if (!isCurrent()) {
             await executor.invoke("cancelAd", offerId);
             return;
@@ -205,20 +202,21 @@ async function prepareSpace(el, globalOptions, timeout) {
         }, {
             offerId,
             verifyImage: globalOptions.verifyImage === true,
-            allowedImageOrigins: globalOptions.allowedImageOrigins ?? []
+            allowedImageOrigins: client.allowedImageOrigins,
+            imageUrl
         });
     } catch (e) {
         console.error("Error preparing ad space for element:", el, e);
         if (props && !props.disposed) {
             props.retryTimer = setTimeout(() => {
                 props.retryTimer = null;
-                if (!props.disposed) prepareSpace(el, globalOptions, retryDelay);
+                if (!props.disposed) prepareSpace(el, client, retryDelay);
             }, retryDelay);
         }
     }
 }
 
-async function releaseSpace(el, globalOptions) {
+async function releaseSpace(el, {executor, spacesList}) {
     const uid = el.getAttribute("nostrads-uid")?.trim();
     const entry = uid ? spacesList[uid] : null;
     if (!entry) return;
@@ -233,7 +231,7 @@ async function releaseSpace(el, globalOptions) {
 
 }
 
-async function onPing(){
+async function onPing({executor, spacesList}) {
     for(const [el,adspaceInput] of Object.values(spacesList)){
         try {
             await executor.invoke("pong", adspaceInput.uid);
@@ -243,19 +241,15 @@ async function onPing(){
     }
 }
 
-async function onInvalidatedAd(offerId, globalOptions ){
-
-    for (const [uid, [el, adspaceInput, props]] of Object.entries(spacesList)) {
+async function onInvalidatedAd(offerId, client) {
+    for (const [el, , props] of Object.values(client.spacesList)) {
         if (props.offerId === offerId) {
-            await prepareSpace(el, globalOptions);
+            await prepareSpace(el, client);
             break;
-        } 
+        }
     }
-
-
 }
 
-let executor;
 async function auto(globalOptions, element) {
     // rerun method if not ready yet
     if (element == null) {
@@ -281,39 +275,21 @@ async function auto(globalOptions, element) {
         throw new Error("App key is required. Please provide a valid appKey in globalOptions.");
     }
     
-    if (!globalOptions.relays) {
-        if (globalOptions.devMode) {
-            globalOptions.relays = ["wss://nostr.rblb.it"];
-        } else {
-            globalOptions.relays = ["wss://relay.ngengine.org",
-                "wss://relay2.ngengine.org",
-                "wss://relay.damus.io",
-                "wss://relay.primal.net",
-                "wss://relay.nostr.band"];
-        }
+    if (!globalOptions.relays && globalOptions.devMode) {
+        globalOptions = {...globalOptions, relays: ["wss://nostr.rblb.it"]};
     }
 
-    // initialize worker
-    let initialize = false;
-    if (!executor) {
-        executor = new SharedExecutorClient(globalOptions.worker ?? 'nostrads-worker.js', {
-            type: 'module',
-            forceCompat: globalOptions.forceCompatModeForWorker  // uncomment this if you want to force the compat mode even if the SharedWorker API is available (mostly for debug)
-        });
-       
-        initialize = true;
+    // Each initialization owns its worker and its image policy, even on a shared page.
+    const executor = new SharedExecutorClient(globalOptions.worker ?? 'nostrads-worker.js', {type: 'module'});
+    const client = {executor, spacesList: Object.create(null), globalOptions, closed: false};
+    executor.registerCallback("invalidateAd", id => onInvalidatedAd(id, client));
+    executor.registerCallback("ping", () => onPing(client));
+    try {
+        client.allowedImageOrigins = await executor.invoke("initDisplay", globalOptions);
+    } catch (error) {
+        executor.close();
+        throw error;
     }
-
-    
-    if(initialize){
-        executor.registerCallback("invalidateAd", (uid) => {
-            onInvalidatedAd(uid, globalOptions);
-        });
-        executor.registerCallback("ping", () => {
-            onPing();
-        });
-        await executor.invoke("initDisplay", globalOptions);
-     }
 
     // load and unload ads for existing elements
     const slotsInNode = (node) => {
@@ -328,7 +304,7 @@ async function auto(globalOptions, element) {
             for (const node of mutation.addedNodes) {
                 for (const slot of slotsInNode(node)) {
                     try {
-                        await prepareSpace(slot, globalOptions);
+                        await prepareSpace(slot, client);
                     } catch (e) {
                         console.error("Error processing added node:", e);
                     }
@@ -337,7 +313,7 @@ async function auto(globalOptions, element) {
             for (const node of mutation.removedNodes) {
                 for (const slot of slotsInNode(node)) {
                     try {
-                        await releaseSpace(slot, globalOptions);
+                        await releaseSpace(slot, client);
                     } catch (e) {
                         console.error("Error processing removed node:", e);
                     }
@@ -353,15 +329,18 @@ async function auto(globalOptions, element) {
 
     await Promise.all(Array.from(element.querySelectorAll('.nostr-ddspace')).map(async (el) => {
         try {
-            await prepareSpace(el, globalOptions);
+            await prepareSpace(el, client);
         } catch (e) {
             console.error("Error loading ad for element:", el, e);
         }
     }));
 
     return async () => {
+        if (client.closed) return;
+        client.closed = true;
         observer.disconnect();
-        await Promise.all(Array.from(element.querySelectorAll('.nostr-ddspace')).map(el => releaseSpace(el, globalOptions)));
+        await Promise.all(Object.values(client.spacesList).map(([el]) => releaseSpace(el, client)));
+        executor.close();
     };
 }
 

@@ -31,7 +31,7 @@ public final class TextPlacement implements AutoCloseable {
         void dismiss(String id);
     }
 
-    private final VerifiedNostrPool pool = new VerifiedNostrPool();
+    private final VerifiedNostrPool pool = AdNetwork.openRelayPool();
     private final AdsDisplayClient client;
     private final Adspace slot;
     private final View view;
@@ -44,8 +44,6 @@ public final class TextPlacement implements AutoCloseable {
             AdAspectRatio.RATIO_1_1, AdPriceSlot.BTC1_000,
             List.of(AdMimeType.TEXT_PLAIN)
         );
-        pool.connectRelay(new NostrRelay("wss://relay.ngengine.org"));
-        pool.connectRelay(new NostrRelay("wss://relay2.ngengine.org"));
         PenaltyStorage penalties = new PenaltyStorage(
             NGEPlatform.get().getDataStore("my-game", "ad-penalties")
         );
@@ -68,10 +66,28 @@ public final class TextPlacement implements AutoCloseable {
     public void close() {
         client.unregisterAdspace(slot);
         client.close();
-        pool.close();
+        AdNetwork.closeRelayPool(pool);
     }
 }
 ```
+
+## Relay selection
+
+`AdNetwork.openRelayPool()` creates a verified pool and starts connecting to the [public relays](network.html). For a private deployment, pass a replacement list to `AdNetwork.openRelayPool(List.of("wss://relay.example.org"))`. You can also supply your own pool to `AdsDisplayClient`. The client never adds public relays to an existing pool. Close the pool when the last client using it has closed.
+
+## Image hosts
+
+The client skips image bids from unlisted origins before making an offer. The default list in `ImageOrigins.DEFAULTS` contains the console’s Blossom servers and their delivery hosts. Pass a replacement list as the last constructor argument to limit downloads to your own providers.
+
+```java
+AdsDisplayClient client = new AdsDisplayClient(pool, viewer, taxonomy, penalties,
+    (neg, offer, reason) -> view.dismiss(offer.getId()),
+    List.of("https://images.example.org"));
+```
+
+Use `List.of()` for text only. Each entry is an exact HTTPS origin, including any nonstandard port. This setting leaves the click destination unchanged.
+
+In the image renderer, load `client.getImageOrigins().imageUrl(bid)` with redirects disabled. The method returns `null` for text or an unsupported image. For Blossom Band, the client can derive a direct URL on `image.nostr.build` from the blob hash when both providers are allowed. The account subdomain must match the advertiser’s npub or be explicitly listed. The signed bid stays intact.
 
 ## Languages and categories
 

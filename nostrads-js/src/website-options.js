@@ -26,26 +26,22 @@ export async function websiteOptions(network = 'production') {
     for (const origin of [...origins]) {
         for (const cdn of config.blossom_image_origins?.[origin] ?? []) origins.add(new URL(cdn).origin);
     }
-    // Public image hosts used by the network demo are also available to embeds.
-    const demoResponse = await fetch(new URL('./demo/network.json', import.meta.url));
-    if (demoResponse.ok) {
+    if (network === 'demo') {
+        const demoResponse = await fetch(new URL('./demo/network.json', import.meta.url));
+        if (!demoResponse.ok) throw new Error('Demo configuration unavailable');
         const demo = await demoResponse.json();
-        if (network === 'demo') {
-            if (!isAppKey(demo.appKey) || !/^[0-9a-f]{64}$/.test(demo.advertiser)
-                || !Array.isArray(demo.relays) || !demo.relays.length || !Array.isArray(demo.imageOrigins)
-                || !demo.relays.every(value => {
-                    const relay = new URL(value);
-                    return relay.protocol === 'wss:' && relay.hostname && !relay.username && !relay.password;
-                })) throw new Error('Invalid demo configuration');
-            return {
-                appKey: demo.appKey,
-                relays: demo.relays,
-                advertisersWhitelist: [demo.advertiser],
-                allowedImageOrigins: demo.imageOrigins.map(value => new URL(value).origin)
-            };
-        }
-        for (const origin of demo.imageOrigins) origins.add(new URL(origin).origin);
+        if (!isAppKey(demo.appKey) || !/^[0-9a-f]{64}$/.test(demo.advertiser)
+            || !Array.isArray(demo.relays) || !demo.relays.length || !Array.isArray(demo.imageOrigins)
+            || !demo.relays.every(value => {
+                const relay = new URL(value);
+                return relay.protocol === 'wss:' && relay.hostname && !relay.username && !relay.password;
+            })) throw new Error('Invalid demo configuration');
+        return {
+            appKey: demo.appKey,
+            relays: demo.relays,
+            advertisersWhitelist: [demo.advertiser],
+            allowedImageOrigins: demo.imageOrigins.map(value => new URL(value).origin)
+        };
     }
-    if (network === 'demo') throw new Error('Demo configuration unavailable');
     return {relays: config.default_relays, allowedImageOrigins: [...origins]};
 }

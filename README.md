@@ -1,7 +1,7 @@
 # Nostr Ads Network
 
 Decentralized advertising on top of nostr. 
-[NIP-AD](NIP-AD.md) · [Integration guides](nostrads-js/docs/index.md)
+[NIP-AD](NIP-AD.md) · [Integration guides](nostrads-js/docs/index.md) · [Relays and Blossom](nostrads-js/docs/network.md)
 
 
 
@@ -67,26 +67,27 @@ Add this to your pages, make sure to replace `<your_path>` with the path to the 
 <script>
     NostrAds({
         appKey: "<npub>", 
-        // relays = [...],
+        // relays: ["wss://relay.ngengine.org", "wss://relay2.ngengine.org"],
         worker: "<your_path>/nostrads-worker.js", 
         // auth: "<npriv>", 
         // priceSlot: "BTC1_000",
         // category: [],
         // requireCategory: false,
         // languages: [],
-        // advertisersWhitelist: []
+        // advertisersWhitelist: [],
         // moderatorKey: "<moderator npub>",
         // moderatorRules: ["example.spam=clear"],
         // mimeTypes: [],
-        // Exact trusted Blossom/CDN origins allowed to serve image ads:
-        allowedImageOrigins: ["https://blossom.primal.net", "https://blossom.band"]
+        // Optionally replace the default list of Blossom servers and CDNs.
+        // allowedImageOrigins: ["https://blossom.band", "https://image.nostr.build"]
     });
 </script>
 ```
 
-Image ads are same-origin by default. Add only Blossom/CDN origins you trust to
-`allowedImageOrigins`; arbitrary HTTPS image hosts are intentionally rejected to
-avoid browser-side requests to attacker-selected or internal hosts.
+The display client uses the advertiser console’s Blossom servers and CDNs by default.
+Set `allowedImageOrigins` to replace them with exact HTTPS origins. An empty list
+allows only text ads. The browser needs CORS, `connect-src` access to the hosts and
+`blob:` in `img-src`. It rejects redirects and omits credentials and the referrer.
 
 In this snippet:
 
@@ -98,7 +99,10 @@ In either case, the npub should have an associated kind 0 event with a lud16 or 
 
 ##### `relays: [...]`
 
-a list of relays to use, leave unset for the default list
+Omit this option to connect to the [public NostrAds relays](nostrads-js/docs/network.md).
+A custom list replaces the defaults. Java applications can use
+`AdNetwork.openRelayPool()` or pass a list of relay URLs to that method.
+In the advertiser console, open **Settings** to choose relays and Blossom upload servers.
 
 ##### `worker: "<your_path>/nostrads-worker.js"`
 is the path to the worker script that you just built.
