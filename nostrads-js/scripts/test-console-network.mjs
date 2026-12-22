@@ -87,6 +87,7 @@ try {
                         socket.send(JSON.stringify(['EVENT',value,event]));
                     }
                 } else if (filter.kinds?.includes(0) && filter.authors?.includes(walletPubkey)) {
+                    socket.send(JSON.stringify(['EVENT',value,older]));
                     socket.send(JSON.stringify(['EVENT',value,delegate]));
                 } else if (filter.kinds?.includes(30100)) {
                     for (const event of campaigns) {
@@ -147,6 +148,14 @@ try {
     assert.equal(discovered.profiles.length,2);
     assert.equal(discovered.profiles.find(event=>event.pubkey===walletPubkey).id,delegate.id,'older metadata replaced the current profile');
     assert(discovered.profiles.every(verifyEvent),'an unsigned profile reached the client');
+
+    const direct = await page.evaluate(async key => {
+        const {default:ads} = await import('/src/console/nostr-ads.js');
+        const client = ads.newConsoleNetwork();
+        try {return await client.lookupDelegate(['wss://relay.example'], key);}
+        finally {client.close();}
+    },walletPubkey);
+    assert.deepEqual(direct.profiles.map(event => event.id), [delegate.id], 'first, stale profile masked website confirmation');
 
     const queriesBefore = discoveryQueries;
     await page.goto(runtime.base+'/src/console/');

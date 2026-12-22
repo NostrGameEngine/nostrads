@@ -94,17 +94,40 @@ public class ConsoleNetwork {
 
     @JSExport
     public void discoverDelegates(String[] relays, ConsoleDataCallback callback) {
+        readProfiles(relays, null, callback);
+    }
+
+    /**
+     * A relay can still serve an older profile without the current confirmation endpoint.
+     * Collect each relay's latest signed event before choosing the selected delegate's profile.
+     */
+    @JSExport
+    public void lookupDelegate(String[] relays, String publicKey, ConsoleDataCallback callback) {
+        readProfiles(relays, publicKey, callback);
+    }
+
+    private void readProfiles(String[] relays, String publicKey, ConsoleDataCallback callback) {
         context.run(() -> {
             NostrPool pool = null;
             try {
                 pool = newPool();
                 for (String relay : relays) pool.ensureRelay(relay);
-                NostrFilter query = AdProfileMetadata.delegateFilter().limit(100);
-                List<SignedNostrEvent> events = pool.fetch(query, 100, true, Duration.ofSeconds(8)).await();
+                NostrFilter query;
+                if (publicKey == null) {
+                    query = AdProfileMetadata.delegateFilter().limit(100);
+                } else {
+                    NostrPublicKey key = publicKey.startsWith("npub")
+                        ? NostrPublicKey.fromBech32(publicKey)
+                        : NostrPublicKey.fromHex(publicKey);
+                    query = new NostrFilter().withKind(0).withAuthor(key).limit(1);
+                }
+                List<SignedNostrEvent> events = pool
+                    .fetch(query, publicKey == null ? 100 : -1, true, Duration.ofSeconds(8))
+                    .await();
                 Map<String, SignedNostrEvent> profiles = new LinkedHashMap<>();
                 for (SignedNostrEvent event : events) {
                     if (event.getCreatedAt().isAfter(Instant.now()) || !query.matches(event)) continue;
-                    if (!AdProfileMetadata.hasRole(event, AdProfileMetadata.DELEGATE)) continue;
+                    if (publicKey == null && !AdProfileMetadata.hasRole(event, AdProfileMetadata.DELEGATE)) continue;
                     if (
                         !event.getId().equals(NostrEvent.computeEventId(event.getPubkey().asHex(), event)) || !event.verify()
                     ) continue;

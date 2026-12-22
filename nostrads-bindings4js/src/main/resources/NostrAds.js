@@ -140,6 +140,7 @@ export const newConsoleNetwork = () => {
     return {
         close: () => network.close(),
         discoverDelegates: relays => invoke('discoverDelegates', relays),
+        lookupDelegate: (relays, publicKey) => invoke('lookupDelegate', relays, publicKey),
         checkPaymentProfile: (relays, appKey) => invoke('checkPaymentProfile', relays, appKey),
         checkWalletBudget: connection => invoke('checkWalletBudget', connection)
     };
