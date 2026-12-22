@@ -91,10 +91,10 @@
 }
 
 #adForm .click-confirmation-option label {
-    display: grid;
-    grid-template-columns: 18px minmax(0, 1fr);
-    justify-content: start;
-    align-items: start;
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
     gap: 10px;
     margin: 0;
     font-size: 13px;
@@ -102,9 +102,10 @@
 }
 
 #click-confirmation {
+    flex: 0 0 18px;
     width: 18px;
     height: 18px;
-    margin: 1px 0 0;
+    margin: 0;
     padding: 0;
     accent-color: var(--accent);
     cursor: pointer;

@@ -204,10 +204,7 @@ async function updateAccount() {
 window.addEventListener('nostrads:session', () => {
     updateAccount();
     if (restoringApproval && getSession()) dialog.close();
-    if (!getSession()) {
-        location.hash = 'campaigns';
-        renderRoute();
-    } else if (!workspace.querySelector('#adForm')) renderRoute();
+    if (!getSession() || !workspace.querySelector('#adForm')) renderRoute();
 });
 window.addEventListener('nostrads:network', () => {
     updateAccount();
@@ -279,7 +276,7 @@ async function dashboard(epoch) {
     if (!getSession()) {
         status.textContent = 'Log in to see your campaigns.';
         refresh.disabled = true;
-        empty('Manage your campaigns', 'Log in to manage your ads, or create a new campaign to get started.', true);
+        empty('Manage your campaigns', 'Log in to create and manage your campaigns.', true);
         return;
     }
     status.textContent = 'Loading your campaigns…';
@@ -418,8 +415,18 @@ async function renderRoute() {
     disposeView = () => {};
     const route = location.hash.slice(1);
     const editing = route === 'new' || route.startsWith('edit?');
+    const account = getSession();
     document.querySelector('#campaigns-nav').classList.toggle('active', !editing);
-    workspace.classList.toggle('editor-workspace', editing);
+    workspace.classList.toggle('editor-workspace', editing && Boolean(account));
+    if (editing && !account) {
+        document.title = 'Log in · NostrAds';
+        workspace.innerHTML = `
+            <div class="page-heading"><div><h1>Log in to manage campaigns</h1>
+            <p class="muted">Connect your Nostr account to open the campaign editor.</p></div>
+            <button type="button" id="editor-login">Log in</button></div>`;
+        workspace.querySelector('#editor-login').addEventListener('click', openLogin);
+        return;
+    }
     if (editing) {
         workspace.innerHTML = '<p role="status">Loading campaign editor…</p>';
         try {
@@ -428,7 +435,7 @@ async function renderRoute() {
                 fetch(new URL('./edit/form.html', import.meta.url)),
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
-            if (epoch !== generation) return;
+            if (epoch !== generation || getSession() !== account) return;
             workspace.innerHTML = `<div class="page-heading"><div><p class="eyebrow">Campaign manager</p><h1>${
                 route === 'new' ? 'New campaign' : 'Campaign details'
             }</h1><p class="muted">Set up your ad, choose where it runs and set a budget.</p></div><a class="secondary button" href="#campaigns">← All campaigns</a></div>`;

@@ -230,6 +230,12 @@ export async function testSite(runtime, page) {
     );
     await page.locator('#settings-dialog button[type="submit"]').click();
     await page.waitForFunction(() => !document.querySelector('#settings-dialog'));
+    await page.evaluate(async () => {
+        const { default: ads } = await import('/src/console/nostr-ads.js');
+        const { login } = await import('/src/console/components/session.js');
+        window.nostr = { getPublicKey: async () => ads.getPublicKey('0'.repeat(63) + '1') };
+        await login('extension', '', '', []);
+    });
     await page.locator('#createNew').click();
     await page.waitForURL('**/console/#new');
     await page.waitForFunction(() => document.querySelectorAll('#adForm .choices--purple').length === 2);

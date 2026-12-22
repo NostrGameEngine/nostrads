@@ -143,6 +143,10 @@ try {
     for (let attempt=0; attempt<100 && discoveryQueries<=queriesBefore; attempt++) await page.waitForTimeout(50);
     assert(discoveryQueries>queriesBefore,'opening the console did not automatically discover delegates');
     await page.goto(runtime.base+'/src/console/#new');
+    await page.evaluate(async secret => {
+        const {login}=await import('/src/console/components/session.js');
+        await login('nsec',secret,'',[],()=>{});
+    }, hex(key(1)));
     const card=page.locator(`.delegate-card[data-pubkey="${walletPubkey}"]`);
     await card.waitFor();
     assert.equal(await page.locator('#delegate-cards .delegate-card').count(),1,'malformed or unmarked profiles became delegate cards');
@@ -212,11 +216,6 @@ try {
     const approved = config.verified_delegates[0];
     await page.locator('[name="delegate"]').fill(approved);
     assert.equal(await page.locator('#delegate-trust-warning').isVisible(),false);
-    await page.evaluate(async () => {
-        const {login} = await import('/src/console/components/session.js');
-        window.nostr = {getPublicKey: async () => '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'};
-        await login('extension','','',[],()=>{});
-    });
     await page.locator('[name="description"]').fill('Budget validation');
     await page.locator('[name="link"]').fill('https://example.com');
     await page.locator('[name="bid"]').fill('1');
@@ -262,7 +261,9 @@ try {
     await page.waitForFunction(()=>!document.querySelector('#click-confirmation').disabled);
     const checkbox = await page.locator('#click-confirmation').boundingBox();
     const label = await page.locator('.click-confirmation-option label span').boundingBox();
-    assert(checkbox.width >= 16 && label.x - checkbox.x - checkbox.width <= 14, 'confirmation label is detached from its checkbox');
+    const gap = label.x - checkbox.x - checkbox.width;
+    assert(checkbox.width >= 16 && gap >= 4 && gap <= 14 && Math.abs(checkbox.y - label.y) <= 3,
+        'confirmation label is detached from its checkbox');
     assert.match(await page.locator('#click-confirmation-status').textContent(),/Server setup is required/);
     await page.locator('#click-confirmation').check();
     await page.locator('#confirmation-setup[open]').waitFor();

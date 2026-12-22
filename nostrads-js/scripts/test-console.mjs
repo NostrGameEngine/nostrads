@@ -269,21 +269,18 @@ try {
     await page.evaluate(() => localStorage.setItem('nostrads:account:v1', '{broken'));
     await page.reload();
     await page.waitForFunction(() => localStorage.getItem('nostrads:account:v1') === null);
-    await page.locator('#createNew').click();
-    await page.waitForFunction(() => document.querySelectorAll('#adForm .choices').length === 2);
-    await page.locator('textarea[name="description"]').fill('Prepared before login');
+    await page.goto(runtime.base + '/src/console/edit/');
+    await page.waitForURL('**/console/#new');
+    await page.locator('#editor-login').waitFor();
+    assert.equal(await page.locator('#adForm').count(), 0, 'a guest could open the campaign editor');
     await page.addInitScript((pubkey) => {
         window.nostr = { getPublicKey: async () => pubkey };
     }, pubkey);
     await page.evaluate((pubkey) => { window.nostr = { getPublicKey: async () => pubkey }; }, pubkey);
-    await page.locator('#login').click();
+    await page.locator('#editor-login').click();
     await page.locator('#auth-submit').click();
     await page.waitForFunction(() => !document.querySelector('#logout').hidden);
-    assert.equal(
-        await page.locator('textarea[name="description"]').inputValue(),
-        'Prepared before login',
-        'logging in discarded the prepared creative'
-    );
+    await page.waitForFunction(() => document.querySelectorAll('#adForm .choices').length === 2);
     assert.equal(
         await page.evaluate(async () => (await import('/src/console/components/session.js')).getSession().method),
         'extension'
