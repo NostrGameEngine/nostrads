@@ -63,3 +63,46 @@
 #confirmation-setup summary { cursor:pointer; color:var(--accent); }
 #confirmation-setup pre { max-width:100%; max-height:420px; overflow:auto; padding:16px; background:var(--panel); border:1px solid var(--line); border-radius:6px; font-size:12px; }
 #confirmation-setup input { width:100%; }
+
+
+.click-confirmation-option {
+    margin-top: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+}
+
+#adForm .click-confirmation-option label {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    justify-content: start;
+    align-items: start;
+    gap: 10px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 20px;
+}
+
+#click-confirmation {
+    width: 18px;
+    height: 18px;
+    margin: 1px 0 0;
+    padding: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+#click-confirmation:disabled {
+    cursor: not-allowed;
+}
+
+#click-confirmation-status {
+    margin: 5px 0 0 28px;
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+#click-confirmation-status[data-state="unavailable"] {
+    color: #e5c38d;
+}

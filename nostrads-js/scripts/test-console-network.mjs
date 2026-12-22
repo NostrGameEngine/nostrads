@@ -147,8 +147,15 @@ try {
     await card.waitFor();
     assert.equal(await page.locator('#delegate-cards .delegate-card').count(),1,'malformed or unmarked profiles became delegate cards');
     assert.equal(await page.locator('#find-delegates, #check-wallet-budget').count(),0);
+    await page.locator('#demo-banner').waitFor({state:'hidden'});
+    assert.equal(await page.locator('[name="delegate"]').inputValue(),config.default_delegate);
     assert.equal(await page.locator('#nwcInfo').isVisible(),false);
     assert.equal(await page.locator('[name="nwc"]').inputValue(),'');
+    await page.locator('[name="delegate"]').fill(config.testmode_config.default_delegate);
+    assert.match(await page.locator('[name="delegate"]').evaluate(el=>el.validationMessage),/demo console/);
+    assert.equal(await page.locator('#click-confirmation').isDisabled(),true);
+    assert.equal(await page.locator(`[data-pubkey="${config.testmode_config.default_delegate}"]`).count(),0);
+    await page.locator('[name="delegate"]').fill(config.default_delegate);
     assert.equal(await page.locator('#wallet-limit-warning').isVisible(),false);
     assert.equal(await card.locator('.delegate-verified').count(),0,'public metadata granted a verified badge');
     assert.match(await card.textContent(),/Public delegate/);
@@ -202,7 +209,6 @@ try {
     await refresh();
     await page.waitForFunction(()=>!document.querySelector('#wallet-limit-warning').hidden && document.querySelector('#wallet-budget-warning-detail').textContent.includes('get_budget'));
     assert(await page.locator('#wallet-budget-confirm').isVisible());
-    const config=JSON.parse(await readFile(new URL('../src/console/config.json',import.meta.url),'utf8'));
     const approved = config.verified_delegates[0];
     await page.locator('[name="delegate"]').fill(approved);
     assert.equal(await page.locator('#delegate-trust-warning').isVisible(),false);
@@ -237,6 +243,12 @@ try {
     await page.reload();
     await page.locator('#nwcInfo').waitFor();
     assert.match(await page.locator('#nwcInfo').textContent(),/Demo console/);
+    await page.locator('#demo-banner').waitFor();
+    assert.match(await page.locator('#demo-banner').textContent(),/Demo console/);
+    assert(await page.locator('body').evaluate(el=>el.classList.contains('console-demo')));
+    await page.locator('[name="delegate"]').fill(config.default_delegate);
+    assert.match(await page.locator('[name="delegate"]').evaluate(el=>el.validationMessage),/production console/);
+    await page.locator('[name="delegate"]').fill(config.testmode_config.default_delegate);
     assert.equal(await page.locator('[name="delegate"]').inputValue(),config.testmode_config.default_delegate);
     assert.equal(await page.locator('#wallet-limit-warning').isVisible(),false);
     assert.deepEqual(errors,[]);
@@ -248,6 +260,10 @@ try {
     }, hex(key(1)));
     await page.locator(`[data-pubkey="${walletPubkey}"] .delegate-select`).click();
     await page.waitForFunction(()=>!document.querySelector('#click-confirmation').disabled);
+    const checkbox = await page.locator('#click-confirmation').boundingBox();
+    const label = await page.locator('.click-confirmation-option label span').boundingBox();
+    assert(checkbox.width >= 16 && label.x - checkbox.x - checkbox.width <= 14, 'confirmation label is detached from its checkbox');
+    assert.match(await page.locator('#click-confirmation-status').textContent(),/Server setup is required/);
     await page.locator('#click-confirmation').check();
     await page.locator('[name="delegate"]').fill(hex(key(6)));
     assert(await page.locator('#click-confirmation').isChecked(),'changing delegate silently disabled confirmation');

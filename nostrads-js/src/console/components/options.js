@@ -1,13 +1,25 @@
 import NostrAds from '../nostr-ads.js';
 import { getSession } from './session.js';
-let config = undefined;
-export async function getConfig() {
-    if (config) return config;
-    config = await fetch(new URL('../config.json', import.meta.url)).then((r) => {
-        if (!r.ok) throw new Error('Unable to load console configuration');
-        return r.json();
-    });
-    return config;
+let configRequest;
+export function getConfig() {
+    if (!configRequest) {
+        configRequest = fetch(new URL('../config.json', import.meta.url), {cache: 'no-cache'}).then(async response => {
+            if (!response.ok) throw new Error('Unable to load console configuration');
+            const config = await response.json();
+            const hostname = location.hostname;
+            const publicDemo = hostname === 'demo.nostr-ads.ngengine.org';
+            const publicProduction = hostname === 'nostr-ads.ngengine.org';
+            return {...config, testmode: publicDemo || (!publicProduction && config.testmode === true)};
+        }).catch(error => {
+            configRequest = undefined;
+            throw error;
+        });
+    }
+    return configRequest;
+}
+
+export function defaultDelegate(config) {
+    return config.testmode ? config.testmode_config?.default_delegate : config.default_delegate;
 }
 
 export async function localStorageKey(unit) {
