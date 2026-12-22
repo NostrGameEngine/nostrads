@@ -83,6 +83,7 @@ public class TestDisplayConfirmation {
             BidPool pool = new BidPool();
             try {
                 AdvertiserClient publisher = new AdvertiserClient(pool, advertiser, taxonomy);
+                String campaignId = "ab".repeat(32);
                 pool.bid =
                     publisher
                         .newBid(
@@ -106,9 +107,14 @@ public class TestDisplayConfirmation {
                             Instant.now().plusSeconds(300),
                             3,
                             Duration.ofMinutes(5),
-                            null
+                            null,
+                            campaignId,
+                            "Display campaign"
                         )
                         .await();
+                assertEquals(campaignId, pool.bid.getCampaignId());
+                assertEquals("Display campaign", pool.bid.getCampaignName());
+                assertEquals("display-confirmation", pool.bid.getAdId());
                 try (CapturingClient client = new CapturingClient(pool, offerer, taxonomy)) {
                     NostrPublicKey app = offerer.getPublicKey().await();
                     Adspace space = new Adspace(

@@ -60,6 +60,14 @@ const imageFixture = signEvent(
     },
     key
 );
+const mixedCreative = signEvent({
+    ...fixture,
+    tags: [
+        ['d', 'text-sibling'], ['campaign', imageFixture.id, 'Image campaign fixture'],
+        ...fixture.tags.slice(1)
+    ],
+}, key);
+let includeSibling = false;
 const errors = [];
 try {
     const context = await runtime.browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -75,6 +83,7 @@ try {
                 if (filter.kinds?.includes(30100) && filter.authors?.includes(pubkey)) {
                     socket.send(JSON.stringify(['EVENT', id, fixture]));
                     socket.send(JSON.stringify(['EVENT', id, imageFixture]));
+                    if (includeSibling) socket.send(JSON.stringify(['EVENT', id, mixedCreative]));
                 }
                 socket.send(JSON.stringify(['EOSE', id]));
             } else if (type === 'EVENT') socket.send(JSON.stringify(['OK', id.id, true, '']));
@@ -122,6 +131,15 @@ try {
     await page.locator('#format-filter').selectOption('image');
     assert.equal(await page.locator('.campaign-row').count(), 1);
     await page.locator('#format-filter').selectOption('all');
+    includeSibling = true;
+    await page.locator('#refresh').click();
+    await page.locator('.campaign-toggle').click();
+    assert.equal(await page.locator('#campaign-count').textContent(), '2', 'unrelated ads with the same description merged');
+    assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
+    await page.locator('#format-filter').selectOption('image');
+    assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 1);
+    assert.equal(await page.locator('.campaign-variants .campaign-thumb img').count(), 1);
+    await page.locator('#format-filter').selectOption('all');
     const qaDir = resolve(moduleRoot, 'build/qa');
     await mkdir(qaDir, { recursive: true });
     for (const width of [1440, 768, 390, 320]) {
@@ -133,6 +151,14 @@ try {
         await page.screenshot({ path: resolve(qaDir, `console-dashboard-${width}.png`), fullPage: true });
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator('.campaign-variants .add-creative').click();
+    await page.waitForFunction(() => document.querySelectorAll('#adForm .choices').length === 2);
+    assert.equal(await page.locator('#campaign-name').inputValue(), 'Image campaign fixture');
+    assert.equal(await page.locator('#existing-image-note').isVisible(), false);
+    assert.equal(await page.locator('#payloadText').inputValue(), '');
+    assert.equal(await page.locator('#nwc').inputValue(), '');
+    const addRoute = new URL(page.url()).hash;
+    await page.locator('#campaigns-nav').click();
     await page.locator('#createNew').click();
     await page.waitForFunction(() => document.querySelectorAll('#adForm .choices').length === 2);
     assert.equal(await page.locator('#maxRoutingFeeMsats').inputValue(), '10');
@@ -273,6 +299,10 @@ try {
     await page.waitForURL('**/console/#new');
     await page.locator('#editor-login').waitFor();
     assert.equal(await page.locator('#adForm').count(), 0, 'a guest could open the campaign editor');
+    await page.goto(runtime.base + '/src/console/' + addRoute);
+    await page.locator('#editor-login').waitFor();
+    assert.equal(await page.locator('#adForm').count(), 0, 'a guest could add creatives');
+    await page.goto(runtime.base + '/src/console/#new');
     await page.addInitScript((pubkey) => {
         window.nostr = { getPublicKey: async () => pubkey };
     }, pubkey);

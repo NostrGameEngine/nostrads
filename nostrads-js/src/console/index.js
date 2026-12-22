@@ -7,6 +7,7 @@ import showSettingsDialog, {
 } from './components/options.js';
 import showLogin from './components/login.js';
 import { getAds } from './components/adstore.js';
+import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js';
 import connectQr from './components/connect-qr.js';
 import {loadDelegateDirectory} from './components/delegates.js';
 import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js';
@@ -212,35 +213,98 @@ window.addEventListener('nostrads:network', () => {
 });
 window.addEventListener('hashchange', renderRoute);
 
-const tag = (event, key) => event.tags?.find((item) => item[0] === key)?.[1];
-function campaign(event, live) {
-    const content = JSON.parse(event.content || '{}');
-    const expiry = Number(tag(event, 'expiration'));
-    return {
-        event,
-        content,
-        live,
-        status: expiry && expiry * 1000 <= Date.now() ? 'expired' : live ? 'published' : 'local',
-        expiry,
-        format: tag(event, 'm')?.startsWith('image/') ? 'image' : 'text',
-        size: tag(event, 's') || '—',
-        action: tag(event, 'k'),
-        title: content.description || 'Untitled campaign',
-    };
-}
-function openCampaign(item) {
-    const params = new URLSearchParams({
-        see: encodeURIComponent(JSON.stringify(item.event)),
-        isLive: String(item.live),
-    });
-    location.hash = `edit?${params}`;
-}
 function textCell(value, className) {
     const element = document.createElement('span');
     element.textContent = value;
     if (className) element.className = className;
     return element;
 }
+
+function thumbnail(item, origins) {
+    const preview = document.createElement('span');
+    preview.className = 'campaign-thumb';
+    const url = item.format === 'image' ? safeImageUrl(item.content.payload, origins) : null;
+    if (url) {
+        const image = document.createElement('img');
+        image.src = url;
+        image.alt = '';
+        image.referrerPolicy = 'no-referrer';
+        image.addEventListener('error', () => {
+            preview.textContent = 'Image unavailable';
+        });
+        preview.append(image);
+    } else {
+        preview.textContent = item.format === 'text' ? 'Aa' : 'Image unavailable';
+    }
+    return preview;
+}
+
+function listingRow(items, title, caption, origins, arrow) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'campaign-row';
+    const creative = textCell('', 'campaign-creative');
+    const description = textCell('', 'campaign-description');
+    description.append(textCell(title, 'campaign-name'), textCell(caption, 'muted'));
+    creative.append(thumbnail(items[0], origins), description);
+    const status = campaignStatus(items);
+    const state = textCell({ published: 'Active', expired: 'Ended', local: 'Saved' }[status], `status-pill ${status}`);
+    const amount = Number(items[0].content.bid) / 1000;
+    const varied = items.some((item) => item.content.bid !== items[0].content.bid);
+    const price = Number.isFinite(amount) ? `${amount} ${amount === 1 ? 'sat' : 'sats'}` : '—';
+    const bid = textCell(varied ? 'Varies' : price, 'bid-cell');
+    bid.append(textCell('per click', 'muted'));
+    const expiry = items[0].expiry;
+    const date = expiry
+        ? new Date(expiry * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+        : 'No end date';
+    const end = textCell(items.some((item) => item.expiry !== expiry) ? 'Varies' : date, 'expiry-cell');
+    row.append(creative, state, bid, end, textCell(arrow, 'row-arrow'));
+    return row;
+}
+
+function creativeRow(item, origins, title = item.title) {
+    const caption = `${item.format === 'image' ? 'Image' : 'Text'} · ${item.size}`;
+    const row = listingRow([item], title, caption, origins, '↗');
+    row.setAttribute('aria-label', `Open ${title}`);
+    row.addEventListener('click', () => openCreative(item.event, 'see', item.live));
+    return row;
+}
+
+function campaignRow(group, visible, origins, expanded) {
+    const total = group.creatives.length;
+    if (total === 1) return creativeRow(visible[0], origins, group.name);
+    const container = document.createElement('div');
+    container.className = 'campaign-group';
+    const caption = visible.length === total ? `${total} creatives` : `${visible.length} of ${total} creatives`;
+    const summary = listingRow(visible, group.name, caption, origins, '⌄');
+    summary.classList.add('campaign-toggle');
+    const children = document.createElement('div');
+    children.className = 'campaign-variants';
+    children.id = `creatives-${group.id}`;
+    summary.setAttribute('aria-controls', children.id);
+    const show = (open) => {
+        summary.setAttribute('aria-expanded', String(open));
+        children.hidden = !open;
+        if (!open || children.childElementCount) return;
+        for (const item of visible) children.append(creativeRow(item, origins));
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'secondary add-creative';
+        add.textContent = '＋ Add creative';
+        add.addEventListener('click', () => openCreative(visible[0].event, 'add'));
+        children.append(add);
+    };
+    summary.addEventListener('click', () => {
+        if (children.hidden) expanded.add(group.id);
+        else expanded.delete(group.id);
+        show(children.hidden);
+    });
+    show(expanded.has(group.id) || visible.length < total);
+    container.append(summary, children);
+    return container;
+}
+
 async function dashboard(epoch) {
     document.title = 'Campaigns · NostrAds';
     workspace.innerHTML = `
@@ -254,7 +318,7 @@ async function dashboard(epoch) {
     const list = document.querySelector('#campaign-list');
     const status = document.querySelector('#console-status');
     const refresh = document.querySelector('#refresh');
-    let items = [];
+    const expanded = new Set();
     let client;
     disposeView = () => {
         client?.close();
@@ -293,24 +357,14 @@ async function dashboard(epoch) {
             failed = true;
         }
         if (epoch !== generation) return;
-        const merged = new Map();
-        for (const event of saved) {
-            try {
-                if (event.pubkey === getSession()?.pubkey) merged.set(event.id, campaign(event, false));
-            } catch (_) {}
-        }
-        for (const event of live) {
-            try {
-                merged.set(event.id, campaign(event, true));
-            } catch (_) {}
-        }
-        items = [...merged.values()].sort((a, b) => b.event.created_at - a.event.created_at);
-        document.querySelector('#published-count').textContent = items.filter(
-            (item) => item.status === 'published'
+        const groups = groupCampaigns(getSession().pubkey, saved, live);
+        const count = (status) => groups.filter((group) => campaignStatus(group.creatives) === status).length;
+        document.querySelector('#published-count').textContent = count('published');
+        document.querySelector('#expired-count').textContent = count('expired');
+        document.querySelector('#local-count').textContent = groups.filter((group) =>
+            group.creatives.some((item) => !item.live)
         ).length;
-        document.querySelector('#expired-count').textContent = items.filter((item) => item.status === 'expired').length;
-        document.querySelector('#local-count').textContent = items.filter((item) => !item.live).length;
-        document.querySelector('#campaign-count').textContent = items.length;
+        document.querySelector('#campaign-count').textContent = groups.length;
         status.textContent = failed
             ? 'Could not refresh your campaigns. Showing saved copies. Check your connection and try again.'
             : `Last updated at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
@@ -320,80 +374,27 @@ async function dashboard(epoch) {
             const query = document.querySelector('#campaign-search').value.toLowerCase().trim();
             const selectedStatus = document.querySelector('#status-filter').value;
             const selectedFormat = document.querySelector('#format-filter').value;
-            const visible = items.filter(
-                (item) =>
-                    (selectedStatus === 'all' || item.status === selectedStatus) &&
-                    (selectedFormat === 'all' || item.format === selectedFormat) &&
-                    `${item.title} ${item.event.id}`.toLowerCase().includes(query)
-            );
             list.replaceChildren();
-            if (!visible.length) {
-                empty(
-                    items.length ? 'No matching campaigns' : 'No campaigns yet',
-                    items.length ? 'Try another search or filter.' : 'Create a campaign to publish your first ad.'
-                );
-                return;
-            }
             const heading = document.createElement('div');
             heading.className = 'campaign-columns';
             for (const title of ['Campaign', 'Status', 'Bid / click', 'End date', '']) heading.append(textCell(title));
             list.append(heading);
-            for (const item of visible) {
-                const row = document.createElement('button');
-                row.type = 'button';
-                row.className = 'campaign-row';
-                row.setAttribute('aria-label', `Open ${item.title}`);
-                const creative = document.createElement('div');
-                creative.className = 'campaign-creative';
-                const preview = document.createElement('div');
-                preview.className = 'campaign-thumb';
-                const imageUrl = item.format === 'image' ? safeImageUrl(item.content.payload, origins) : null;
-                if (imageUrl) {
-                    const image = document.createElement('img');
-                    image.src = imageUrl;
-                    image.alt = '';
-                    image.referrerPolicy = 'no-referrer';
-                    image.addEventListener('error', () => {
-                        preview.textContent = 'Image unavailable';
-                    });
-                    preview.append(image);
-                } else {
-                    preview.textContent = item.format === 'text' ? 'Aa' : 'Image unavailable';
-                }
-                const description = document.createElement('div');
-                description.className = 'campaign-description';
-                description.append(
-                    textCell(item.title, 'campaign-name'),
-                    textCell(`${item.format === 'image' ? 'Image' : 'Text'} · ${item.size}`, 'muted')
+            for (const group of groups) {
+                const matchesGroup = `${group.name} ${group.id}`.toLowerCase().includes(query);
+                const visible = group.creatives.filter(
+                    (item) =>
+                        (selectedStatus === 'all' || item.status === selectedStatus) &&
+                        (selectedFormat === 'all' || item.format === selectedFormat) &&
+                        (matchesGroup || `${item.title} ${item.event.id}`.toLowerCase().includes(query))
                 );
-                creative.append(preview, description);
-                const state = textCell(
-                    { published: 'Active', expired: 'Ended', local: 'Saved' }[item.status],
-                    `status-pill ${item.status}`
+                if (!visible.length) continue;
+                list.append(campaignRow(group, visible, origins, expanded));
+            }
+            if (list.childElementCount === 1) {
+                empty(
+                    groups.length ? 'No matching campaigns' : 'No campaigns yet',
+                    groups.length ? 'Try another search or filter.' : 'Create a campaign to publish your first ad.'
                 );
-                const bid = textCell(
-                    `${Number.isFinite(Number(item.content.bid)) ? Number(item.content.bid) / 1000 : '—'} sats`,
-                    'bid-cell'
-                );
-                bid.append(
-                    textCell(
-                        'per click',
-                        'muted'
-                    )
-                );
-                const end = textCell(
-                    item.expiry
-                        ? new Date(item.expiry * 1000).toLocaleDateString(undefined, {
-                              day: 'numeric',
-                              month: 'short',
-                              year: 'numeric',
-                          })
-                        : 'No end date',
-                    'expiry-cell'
-                );
-                row.append(creative, state, bid, end, textCell('↗', 'row-arrow'));
-                row.addEventListener('click', () => openCampaign(item));
-                list.append(row);
             }
         }
         for (const id of ['campaign-search', 'status-filter', 'format-filter'])
@@ -436,14 +437,16 @@ async function renderRoute() {
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (epoch !== generation || getSession() !== account) return;
-            workspace.innerHTML = `<div class="page-heading"><div><p class="eyebrow">Campaign manager</p><h1>${
-                route === 'new' ? 'New campaign' : 'Campaign details'
-            }</h1><p class="muted">Set up your ad, choose where it runs and set a budget.</p></div><a class="secondary button" href="#campaigns">← All campaigns</a></div>`;
+            const params = new URLSearchParams(route.includes('?') ? route.slice(route.indexOf('?') + 1) : '');
+            const heading = route === 'new' ? 'New campaign' : params.has('add') ? 'Add creative' : 'Creative details';
+            const help = params.has('add')
+                ? 'This creative runs alongside the others and has its own daily budget.'
+                : 'Each creative has its own bid, budget and end date.';
+            workspace.innerHTML = `<div class="page-heading"><div><p class="eyebrow">Campaign manager</p><h1>${heading}</h1><p class="muted">${help}</p></div><a class="secondary button" href="#campaigns">← All campaigns</a></div>`;
             const editor = document.createElement('div');
             editor.className = 'editor-view';
             editor.append(html.querySelector('#adForm'));
             workspace.append(editor);
-            const params = new URLSearchParams(route.includes('?') ? route.slice(route.indexOf('?') + 1) : '');
             const dispose = mountEditor(editor, params);
             if (epoch !== generation) dispose();
             else disposeView = dispose;

@@ -241,7 +241,9 @@ public class AdvertiserClientWrapper extends NostrAds {
                         expireAtInstant,
                         maxPayouts,
                         payoutResetInterval,
-                        (long) routingFeeValue
+                        (long) routingFeeValue,
+                        bid.getCampaignId(),
+                        bid.getCampaignName()
                     )
                     .compose(bidEvent -> {
                         return advClient

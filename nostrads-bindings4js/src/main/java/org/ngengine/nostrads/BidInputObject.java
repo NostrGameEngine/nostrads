@@ -51,6 +51,12 @@ public interface BidInputObject extends JSObject {
     String getDescription();
 
     @JSProperty
+    String getCampaignId();
+
+    @JSProperty
+    String getCampaignName();
+
+    @JSProperty
     String getMimeType();
 
     @JSProperty

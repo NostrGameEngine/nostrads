@@ -160,7 +160,8 @@ A replaceable event (`kind:30100`) where an advertiser bids for ad placement.
     // ["p", "<offerer3_pubkey...>"],
     ["y", "<app_pubkey>"],
     // ["y", "<app2_pubkey...>"],
-    ["d", "<ad id>"]
+    ["d", "<ad id>"],
+    // ["campaign", "<campaign id>", "<public campaign name>"],
     ["f", "<price slot>"],
     ["s", "<size>"],
     ["S", "<aspect ratio>"],
@@ -239,6 +240,15 @@ The advertiser can omit the `y` tag to allow any application to respond to the b
 (`d`) `required`
 
 * Unique identifier in advertiser’s namespace.
+
+#### Campaign
+(`campaign`) `optional`
+
+Advertisers can group creatives using the same signed `["campaign", id, name]` tag.
+The ID is 64 lowercase hexadecimal characters scoped to the advertiser's public key.
+The public name is a display label of up to 80 characters. Group by author and ID only.
+For a bid without this tag, use its event ID when adding creatives to it.
+Every creative keeps its own `d` tag, budget, cancellation and click confirmation setup.
 
 #### Price Slot
 (`f`) `required`

@@ -235,6 +235,17 @@ public class AdBidEvent extends AdEvent {
         return NGEUtils.safeString(getTagData("d", true));
     }
 
+    @Nullable
+    public String getCampaignId() {
+        return getTagData("campaign", false);
+    }
+
+    @Nullable
+    public String getCampaignName() {
+        TagValue campaign = getFirstTag("campaign");
+        return campaign != null && campaign.size() > 1 ? campaign.get(1) : null;
+    }
+
     /**
      * Returns the pubkey of whom is delegated to handle this bid.
      *
@@ -396,6 +407,19 @@ public class AdBidEvent extends AdEvent {
             if (resetInterval.isNegative()) throw new IllegalArgumentException("Reset interval cannot be negative");
             this.content.put("max_payouts", maxPayouts);
             this.content.put("payout_reset_interval", resetInterval.getSeconds());
+            return this;
+        }
+
+        /**
+         * Group creatives in the advertiser's console. Each bid keeps its own
+         * replaceable event address, spending limit and confirmation credentials.
+         */
+        public BidBuilder withCampaign(String id, String name) {
+            if (id == null || !id.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid campaign ID");
+            if (name == null || name.isBlank() || name.length() > 80) {
+                throw new IllegalArgumentException("Invalid campaign name");
+            }
+            this.event.withTag("campaign", id, name);
             return this;
         }
 

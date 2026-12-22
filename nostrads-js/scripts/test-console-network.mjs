@@ -48,6 +48,7 @@ const config = JSON.parse(await readFile(new URL('../src/console/config.json', i
 const runtime = await browserRuntime();
 let mode = 'nip44_v2', supported = true, budget = {total_budget: 100000, used_budget: 12000, renewal_period: 'never'};
 const methods = [], published = [], campaigns = [];
+const cancelled = new Set();
 const now = Math.floor(Date.now() / 1000);
 const profile = (privateKey, createdAt, tags, content) => signEvent({kind:0, created_at:createdAt, tags, content:JSON.stringify(content)}, privateKey);
 const delegate = profile(walletKey, now, [['t','nip-ad:delegate']], {
@@ -87,6 +88,12 @@ try {
                     }
                 } else if (filter.kinds?.includes(0) && filter.authors?.includes(walletPubkey)) {
                     socket.send(JSON.stringify(['EVENT',value,delegate]));
+                } else if (filter.kinds?.includes(30100)) {
+                    for (const event of campaigns) {
+                        if (!cancelled.has(event.id) && filter.authors?.includes(event.pubkey)) {
+                            socket.send(JSON.stringify(['EVENT',value,event]));
+                        }
+                    }
                 }
                 socket.send(JSON.stringify(['EOSE',value]));
                 flush();
@@ -94,6 +101,9 @@ try {
             else if (type === 'EVENT') {
                 assert(verifyEvent(value));
                 published.push(value.kind);
+                if (value.kind === 5) {
+                    for (const [name, id] of value.tags) if (name === 'e') cancelled.add(id);
+                }
                 if (value.kind === 30100 && !campaigns.some(event => event.id === value.id)) campaigns.push(value);
                 socket.send(JSON.stringify(['OK',value.id,true,'']));
                 if (value.kind !== 23194) return;
@@ -267,7 +277,8 @@ try {
     assert.match(await page.locator('#click-confirmation-status').textContent(),/Server setup is required/);
     await page.locator('#click-confirmation').check();
     await page.locator('#confirmation-setup[open]').waitFor();
-    assert.match(await page.locator('#confirmation-browser-code').textContent(), /<script>[\s\S]*CAMPAIGN_ID/);
+    assert(await page.locator('#publish-next').isHidden());
+    assert.match(await page.locator('#confirmation-browser-code').textContent(), /<script>[\s\S]*BID_ID/);
     assert(await page.locator('#copy-confirmation-browser').isDisabled());
     await page.locator('[name="delegate"]').fill(hex(key(6)));
     assert(await page.locator('#click-confirmation').isChecked(),'changing delegate silently disabled confirmation');
@@ -275,6 +286,7 @@ try {
     assert(await page.locator('#click-confirmation').isDisabled(),'unsupported delegate could enable confirmation');
     await page.locator('[name="delegate"]').fill(walletPubkey);
     await page.locator('#click-confirmation').check();
+    await page.locator('#campaign-name').fill('Summer collection');
     await page.locator('[name="description"]').fill('Confirmed website click');
     await page.locator('[name="link"]').fill('https://advertiser.example/landing?existing=1#section');
     await page.locator('[name="bid"]').fill('1');
@@ -290,6 +302,9 @@ try {
     assert.equal(campaigns.length,1);
     const campaign=campaigns[0];
     assert(verifyEvent(campaign));
+    const campaignTag = campaign.tags.find(tag => tag[0] === 'campaign');
+    assert.match(campaignTag[1], /^[0-9a-f]{64}$/);
+    assert.equal(campaignTag[2], 'Summer collection');
     assert.equal(campaign.tags.find(tag=>tag[0]==='k')[1],'click');
     const content=JSON.parse(campaign.content);
     assert.equal(content.max_routing_fee_msats,7500);
@@ -300,7 +315,8 @@ try {
     const browserSnippet = await page.locator('#confirmation-browser-code').textContent();
     assert(browserSnippet.startsWith('<script>') && browserSnippet.endsWith('</script>'));
     assert(browserSnippet.includes('/nostrads/confirm/' + campaign.id));
-    assert(!browserSnippet.includes(secret) && !browserSnippet.includes('CAMPAIGN_ID'));
+    assert(!browserSnippet.includes(secret) && !browserSnippet.includes('BID_ID'));
+    assert(!browserSnippet.includes(campaignTag[1]), 'the group ID was used to confirm a creative');
     assert(await page.locator('#copy-confirmation-browser').isEnabled());
     await page.evaluate(() => {
         Object.defineProperty(navigator, 'clipboard', {
@@ -333,6 +349,81 @@ try {
     await page.locator('#load-confirmation-setup').click();
     await page.waitForFunction(()=>/^[0-9a-f]{64}$/.test(document.querySelector('#confirmation-secret').value));
     assert.equal(await page.locator('#confirmation-secret').inputValue(),secret,'campaign owner could not recover setup code');
+    await page.locator('#add-creative').click();
+    await page.getByRole('heading', {name:'Add creative'}).waitFor();
+    await page.locator('#payloadText').waitFor();
+    assert.equal(await page.locator('#campaign-name').inputValue(), campaignTag[2]);
+    assert(await page.locator('#campaign-name').isDisabled());
+    assert.equal(await page.locator('#payloadText').inputValue(), '');
+    assert.equal(await page.locator('[name="dailyBudget"]').inputValue(), '');
+    assert.equal(await page.locator('[name="link"]').inputValue(), 'https://advertiser.example/landing?existing=1#section');
+    assert(await page.locator('#click-confirmation').isChecked());
+    assert(await page.locator('#cancel').isHidden());
+    await page.locator('#click-confirmation').uncheck();
+    await page.locator('[name="description"]').fill('Square text creative');
+    await page.locator('[name="size"]').selectOption('256x256');
+    await page.locator('#payloadText').fill('New arrival');
+    await page.locator('[name="dailyBudget"]').fill('25');
+    await page.locator('[name="bid"]').fill('2');
+    const previousUrl = page.url();
+    await page.locator('#publish-next').click();
+    await page.waitForURL(url => url.href !== previousUrl && url.hash.startsWith('#edit?add='));
+    await page.locator('#payloadText').waitFor();
+    assert.equal(await page.locator('#payloadText').inputValue(), '');
+    assert.equal(await page.locator('#campaign-name').inputValue(), campaignTag[2]);
+    await page.locator('#campaigns-nav').click();
+    await page.locator('.campaign-toggle').waitFor();
+    assert.equal(campaigns.length, 2);
+    const variant = campaigns[1];
+    assert(verifyEvent(variant));
+    assert.deepEqual(variant.tags.find(tag => tag[0] === 'campaign'), campaignTag);
+    assert.notEqual(variant.tags.find(tag => tag[0] === 'd')[1], campaign.tags.find(tag => tag[0] === 'd')[1]);
+    assert(!published.includes(5), 'adding a creative cancelled another bid');
+    assert.equal(JSON.parse(variant.content).link, 'https://advertiser.example/landing?existing=1#section');
+    const otherPayload = JSON.parse(decrypt(variant.tags.find(tag => tag[0] === 'D')[2], 'nip44_v2', campaignShared));
+    assert.equal(otherPayload.dailyBudget, 25000);
+    assert.equal(otherPayload.confirmationSecret, undefined);
+    assert.equal(await page.locator('#campaign-count').textContent(), '1');
+    assert.equal(await page.locator('#published-count').textContent(), '1');
+    assert.match(await page.locator('.campaign-toggle').textContent(), /2 creatives/);
+    // A login without any local copies should reconstruct both signed bids.
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.locator('#editor-login, .empty-state button').first().waitFor();
+    await page.evaluate(async secret => {
+        const {login} = await import('/src/console/components/session.js');
+        await login('nsec', secret, '', [], () => {});
+    }, hex(key(1)));
+    await page.locator('.campaign-toggle').click();
+    assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
+    assert.equal(await page.locator('#local-count').textContent(), '0');
+    assert.match(await page.locator('.campaign-toggle').textContent(), /Summer collection/);
+    assert.match(await page.locator('.campaign-toggle .bid-cell').textContent(), /Varies/);
+    await page.screenshot({path:new URL('../build/qa/campaign-group.png',import.meta.url).pathname,fullPage:true});
+    await page.locator('#campaign-search').fill('square text');
+    assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 1);
+    assert.match(await page.locator('.campaign-toggle').textContent(), /1 of 2 creatives/);
+    await page.getByRole('button', {name:'Open Square text creative'}).click();
+    await page.locator('#clone').click();
+    await page.locator('#payloadText').waitFor();
+    assert.equal(await page.locator('#payloadText').inputValue(), 'New arrival');
+    await page.locator('#payloadText').fill('Updated text');
+    await page.locator('[name="dailyBudget"]').fill('25');
+    await page.locator('#submit').click();
+    await page.locator('#campaign-list').waitFor();
+    assert.equal(campaigns.length, 3);
+    assert.deepEqual(campaigns[2].tags.find(tag => tag[0] === 'campaign'), campaignTag);
+    assert.deepEqual([...cancelled], [variant.id], 'editing should only cancel the previous version of this creative');
+    await page.locator('.campaign-toggle').click();
+    assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
+    await page.getByRole('button', {name:'Open Square text creative'}).click();
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#cancel').click();
+    await page.locator('.campaign-toggle').click();
+    assert.deepEqual([...cancelled], [variant.id, campaigns[2].id]);
+    assert.equal(await page.locator('.campaign-variants .published').count(), 1);
+    assert.equal(await page.locator('.campaign-variants .local').count(), 1);
+    console.log('Creative grouping passed across publication, relay-only recovery, replacement and cancellation.');
     assert.deepEqual(errors,[]);
     const unsafe = '<img src=x onerror="window.delegateInjection=true"><script>window.delegateInjection=true</script>';
     additionalDelegates = Array.from({length: 9}, (_, index) => profile(key(index + 10), now,

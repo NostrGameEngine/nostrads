@@ -18,7 +18,7 @@ const landing = 'https://advertiser.example/landing';
 const script = browserConfirmationSnippet(bid);
 assert(script.startsWith('<script>') && script.endsWith('</script>'));
 assert(!script.includes(secret) && !script.includes(endpoint), 'browser snippet includes server-only data');
-assert.throws(() => browserConfirmationSnippet('<script>'), /Invalid campaign ID/);
+assert.throws(() => browserConfirmationSnippet('<script>'), /Invalid bid ID/);
 const scriptRequests = [];
 for (const query of ['?nostrads_offer=' + offer, '?nostrads_offer=invalid', '', '?nostrads_offer=' + offer + '&nostrads_offer=' + offer]) {
     vm.runInNewContext(script.slice('<script>'.length, -'</script>'.length), {

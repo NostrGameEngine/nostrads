@@ -140,12 +140,69 @@ public class AdvertiserClient {
         @Nonnull Duration payoutResetInterval,
         @Nullable Long maxRoutingFeeMsats
     ) {
+        return newBid(
+            id,
+            description,
+            context,
+            categories,
+            languages,
+            offerersWhitelist,
+            appsWhitelist,
+            mimeType,
+            payload,
+            size,
+            link,
+            callToAction,
+            actionType,
+            bidMsats,
+            holdTime,
+            delegate,
+            delegatePayload,
+            expireAt,
+            maxPayouts,
+            payoutResetInterval,
+            maxRoutingFeeMsats,
+            null,
+            null
+        );
+    }
+
+    /**
+     * Create an independent bid with an optional public campaign ID and name.
+     * Use a distinct ad ID for each creative, including those in the same campaign.
+     */
+    public AsyncTask<AdBidEvent> newBid(
+        @Nullable String id,
+        @Nonnull String description,
+        @Nullable String context,
+        @Nullable List<AdTaxonomy.Term> categories,
+        @Nullable List<String> languages,
+        @Nullable List<NostrPublicKey> offerersWhitelist,
+        @Nullable List<NostrPublicKey> appsWhitelist,
+        @Nonnull AdMimeType mimeType,
+        @Nonnull String payload,
+        @Nonnull AdSize size,
+        @Nonnull String link,
+        @Nullable String callToAction,
+        @Nonnull AdActionType actionType,
+        long bidMsats,
+        @Nonnull Duration holdTime,
+        @Nonnull NostrPublicKey delegate,
+        @Nullable Map<String, Object> delegatePayload,
+        @Nullable Instant expireAt,
+        @Nonnull Integer maxPayouts,
+        @Nonnull Duration payoutResetInterval,
+        @Nullable Long maxRoutingFeeMsats,
+        @Nullable String campaignId,
+        @Nullable String campaignName
+    ) {
         if (id == null) {
             id = UniqueId.getNext();
         }
         AdAspectRatio aspectRatio = size.getAspectRatio();
         AdPriceSlot priceSlot = AdPriceSlot.fromValue(bidMsats);
         AdBidEvent.BidBuilder builder = new AdBidEvent.BidBuilder(taxonomy, id);
+        if (campaignId != null || campaignName != null) builder.withCampaign(campaignId, campaignName);
         builder.withDescription(description);
         if (categories != null) {
             for (AdTaxonomy.Term category : categories) {
