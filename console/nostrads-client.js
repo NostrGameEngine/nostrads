@@ -59,14 +59,16 @@ async function getInput(el, globalOptions) {
         "mimeTypes", // csv (required)
         "category", // csv (optional)
         "languages", // csv (optional)
-        "advertisersWhitelist" // csv (optional)
+        "advertisersWhitelist", // csv (optional)
+        "moderatorRules", // CSV of NIP-32 namespace=value pairs
+        "moderatorKey" // npub or hex (optional)
     ];
 
     const adspaceInput = {};
     for (const attr of attrList) {
         const value = el.getAttribute("nostrads-"+attr);
         if (value !== null) {
-            if (attr === "mimeTypes" || attr === "category" || attr === "languages" || attr === "advertisersWhitelist") {
+            if (attr === "mimeTypes" || attr === "category" || attr === "languages" || attr === "advertisersWhitelist" || attr === "moderatorRules") {
                 adspaceInput[attr] = value.split(',').map(s => s.trim());
             } else {
                 adspaceInput[attr] = value;
@@ -107,6 +109,10 @@ async function getInput(el, globalOptions) {
     if(!adspaceInput.category){
         adspaceInput.category = globalOptions.category ?? [];
     }
+    adspaceInput.requireCategory = globalOptions.requireCategory === true;
+    if (adspaceInput.requireCategory && !adspaceInput.category.length) {
+        throw new Error("Select at least one required category");
+    }
 
     if(!adspaceInput.languages){
         adspaceInput.languages = globalOptions.languages ?? [];
@@ -115,7 +121,18 @@ async function getInput(el, globalOptions) {
     if (!adspaceInput.advertisersWhitelist){
         adspaceInput.advertisersWhitelist = globalOptions.advertisersWhitelist ?? [];
     }
+
+    adspaceInput.moderatorRules ??= globalOptions.moderatorRules;
+    if (!adspaceInput.moderatorKey) {
+        adspaceInput.moderatorKey = globalOptions.moderatorKey ?? '';
+    }
     
+    const rules = adspaceInput.moderatorRules;
+    if ((adspaceInput.moderatorKey || rules != null) &&
+        (!adspaceInput.moderatorKey || !Array.isArray(rules) || !rules.length || rules.length > 128 ||
+            !rules.every(rule => /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}=[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(rule)))) {
+        throw new Error("Invalid moderation settings for this placement");
+    }
     if(!adspaceInput.mimeTypes || adspaceInput.mimeTypes.length === 0){
         adspaceInput.mimeTypes = globalOptions.mimeTypes ?? ["image/gif", "image/png", "image/jpeg", "text/plain"];
     }
@@ -187,6 +204,7 @@ async function prepareSpace(el, globalOptions, timeout) {
             if (cancelled !== true) throw new Error("Worker did not cancel the ad offer");
         }, {
             offerId,
+            verifyImage: globalOptions.verifyImage === true,
             allowedImageOrigins: globalOptions.allowedImageOrigins ?? []
         });
     } catch (e) {
