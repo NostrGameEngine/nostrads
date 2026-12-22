@@ -351,7 +351,7 @@ try {
     assert.equal(await page.locator('#confirmation-secret').inputValue(),secret,'campaign owner could not recover setup code');
     await page.locator('#add-creative').click();
     await page.getByRole('heading', {name:'Add creative'}).waitFor();
-    await page.locator('#payloadText').waitFor();
+    await page.getByRole('button', {name:'Publish creative', exact:true}).waitFor();
     assert.equal(await page.locator('#campaign-name').inputValue(), campaignTag[2]);
     assert(await page.locator('#campaign-name').isDisabled());
     assert.equal(await page.locator('#payloadText').inputValue(), '');
@@ -368,7 +368,7 @@ try {
     const previousUrl = page.url();
     await page.locator('#publish-next').click();
     await page.waitForURL(url => url.href !== previousUrl && url.hash.startsWith('#edit?add='));
-    await page.locator('#payloadText').waitFor();
+    await page.getByRole('button', {name:'Publish creative', exact:true}).waitFor();
     assert.equal(await page.locator('#payloadText').inputValue(), '');
     assert.equal(await page.locator('#campaign-name').inputValue(), campaignTag[2]);
     await page.locator('#campaigns-nav').click();
@@ -404,8 +404,24 @@ try {
     assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 1);
     assert.match(await page.locator('.campaign-toggle').textContent(), /1 of 2 creatives/);
     await page.getByRole('button', {name:'Open Square text creative'}).click();
-    await page.locator('#clone').click();
-    await page.locator('#payloadText').waitFor();
+    await page.locator('#clone').waitFor();
+    // Hold the editor's first data request so the uninitialized form cannot flash or accept edits.
+    const categories = '**/console/data/categories.json';
+    let resume;
+    const gate = new Promise(resolve => { resume = resolve; });
+    await page.route(categories, async route => {
+        await gate;
+        await route.continue();
+    }, {times:1});
+    try {
+        const pending = page.waitForRequest(categories);
+        await page.locator('#clone').click();
+        await pending;
+        assert(await page.locator('#payloadText').isHidden(), 'creative text was editable before restoration');
+    } finally {
+        resume();
+    }
+    await page.getByRole('button', {name:'Publish replacement', exact:true}).waitFor();
     assert.equal(await page.locator('#payloadText').inputValue(), 'New arrival');
     await page.locator('#payloadText').fill('Updated text');
     await page.locator('[name="dailyBudget"]').fill('25');

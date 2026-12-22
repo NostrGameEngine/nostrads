@@ -576,6 +576,12 @@ async function showNewForm(view, urlParams, lifecycle) {
 
 export function mountEditor(view, params = new URLSearchParams()) {
     const lifecycle = { active: true, cleanup: [] };
+    const form = view.querySelector('#adForm');
+    const loading = document.createElement('p');
+    loading.setAttribute('role', 'status');
+    loading.textContent = 'Loading campaign editor…';
+    form.hidden = true;
+    view.prepend(loading);
     lifecycle.cleanup.push(arrangeEditor(view));
     showNewForm(view, params, lifecycle)
         .then(() => {
@@ -583,6 +589,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 lifecycle.cleanup.splice(0).forEach((dispose) => dispose());
                 return;
             }
+            loading.remove();
+            form.hidden = false;
             for (const button of view.querySelectorAll('[id="back"]')) {
                 button.type = 'button';
                 button.addEventListener('click', () => {
@@ -591,8 +599,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             }
         })
         .catch(() => {
-            if (lifecycle.active)
-                showError(view, new Error('Could not open this campaign. Refresh the page and try again.'));
+            if (lifecycle.active) loading.textContent = 'Could not open this campaign. Refresh the page and try again.';
         });
     return () => {
         lifecycle.active = false;
