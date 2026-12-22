@@ -89,14 +89,15 @@ public class TestAsyncPublication {
                     AdSize.HORIZONTAL_480x60,
                     "https://example.com",
                     null,
-                    AdActionType.VIEW,
+                    AdActionType.CLICK,
                     1000,
                     Duration.ofMinutes(5),
                     delegateSigner.getPublicKey().await(),
                     null,
                     Instant.now().plusSeconds(300),
                     3,
-                    Duration.ofMinutes(5)
+                    Duration.ofMinutes(5),
+                    null
                 )
                 .await();
         offer = new AdOfferEvent.OfferBuilder(offererSigner.getPublicKey().await()).build(offererSigner, bid).await();

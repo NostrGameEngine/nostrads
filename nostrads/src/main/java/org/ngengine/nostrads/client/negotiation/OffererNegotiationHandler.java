@@ -53,6 +53,12 @@ import org.ngengine.platform.AsyncTask;
 public class OffererNegotiationHandler extends NegotiationHandler {
 
     private static final Logger logger = Logger.getLogger(OffererNegotiationHandler.class.getName());
+    private final AtomicBoolean paymentRequested = new AtomicBoolean();
+
+    public boolean hasRequestedPayment() {
+        return paymentRequested.get();
+    }
+
     private final NostrPublicKey appKey;
 
     public static interface OfferListener extends NegotiationHandler.Listener {
@@ -78,6 +84,13 @@ public class OffererNegotiationHandler extends NegotiationHandler {
         if (event instanceof AdAcceptOfferEvent) {
             // show ad and request payment
             AdAcceptOfferEvent acceptEvent = (AdAcceptOfferEvent) event;
+            if (
+                acceptEvent.getExpiration() == null ||
+                !acceptEvent.getExpiration().isAfter(Instant.now()) ||
+                acceptEvent.getExpiration().isAfter(acceptEvent.getCreatedAt().plus(getBidEvent().getHoldTime()))
+            ) return;
+            if (!tryMarkAccepted()) return;
+            setDeadline(acceptEvent.getExpiration());
             logger.fine("Received accept offer event: " + acceptEvent.getId() + " for bidding: " + getBidEvent().getId());
             AtomicBoolean done = new AtomicBoolean(false);
             for (Listener listener : getListeners()) {
@@ -153,10 +166,11 @@ public class OffererNegotiationHandler extends NegotiationHandler {
      * @return an AsyncTask that will complete when the payment request event is published
      */
     protected AsyncTask<Void> requestPayment(String message) {
+        paymentRequested.set(true);
         logger.fine("Requesting payment for bidding: " + getBidEvent().getId() + " with message: " + message);
         AdPaymentRequestEvent.PaymentRequestBuilder builder = new AdPaymentRequestEvent.PaymentRequestBuilder();
 
-        builder.withExpiration(Instant.now().plus(getBidEvent().getHoldTime()));
+        builder.withExpiration(getDeadline());
 
         builder.withMessage(message);
 

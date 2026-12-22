@@ -50,9 +50,13 @@ try {
                 target.style.cssText = 'width:200px;height:100px';
                 document.body.appendChild(target);
                 window.trustedConfirmations = 0;
-                window.open = () => {};
-                renderer.render(target, {mimeType:'text/plain',payload:'Activate',link:'https://example.com',actionType:'link'},
-                    () => window.trustedConfirmations++, error => { throw new Error(error); });
+                window.open = url => { window.trustedOpened = url; };
+                const event = {content:JSON.stringify({payload:'Activate',link:'https://example.com/?existing=1&nostrads_offer=$OFFER_ID#section'}),
+                    tags:[['m','text/plain'],['k','click']]};
+                const original = event.content;
+                renderer.renderEvent(target, event,
+                    () => window.trustedConfirmations++, error => { throw new Error(error); }, {offerId:'a'.repeat(64)});
+                if (event.content !== original) throw new Error('Renderer changed the signed campaign');
             });
             await page.locator('#trusted-click').click();
             await page.locator('#trusted-click').press('Enter');
@@ -64,3 +68,4 @@ try {
     }
     console.log(`Browser ${test} test passed.`);
 } finally { await runtime.close(); }
+            assert.equal(await page.evaluate(() => window.trustedOpened), 'https://example.com/?existing=1&nostrads_offer='+'a'.repeat(64)+'#section');

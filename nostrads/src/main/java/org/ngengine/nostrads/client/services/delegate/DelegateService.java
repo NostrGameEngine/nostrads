@@ -51,7 +51,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -114,6 +116,180 @@ public class DelegateService extends AbstractAdService {
     private static final int MAX_RECOVERY_EVENTS = 20_000;
     private final Map<String, SignedNostrEvent> persistedBids = new LinkedHashMap<>();
     private VStore bidStateStore;
+    private ClickConfirmationStore clickConfirmations;
+    private boolean clickConfirmationEnabled;
+    private volatile boolean listeningReady;
+    private volatile AsyncTask<Void> clickRecoveryReady = AsyncTask.completed(null);
+
+    public void setClickConfirmationStore(VStore store, boolean enabled) throws Exception {
+        ClickConfirmationStore configured = new ClickConfirmationStore(Objects.requireNonNull(store));
+        clickConfirmations.close();
+        clickConfirmations = configured;
+        clickConfirmationEnabled = enabled;
+    }
+
+    private AdBidEvent confirmationBid(String bidId, String offerId) {
+        if (!clickConfirmationEnabled) throw new IllegalArgumentException("Click confirmation is disabled");
+        clickConfirmations.requireActive(bidId, offerId);
+        BoundBid bound = negotiationListeners.get(bidId);
+        if (bound != null && isActiveBid(bound) && bound.bidEvent().requiresClickConfirmation()) return bound.bidEvent();
+        SignedNostrEvent saved;
+        synchronized (this) {
+            saved = listeningReady ? null : persistedBids.get(bidId);
+        }
+        if (saved != null) {
+            AdBidEvent bid = new AdBidEvent(getTaxonomy(), saved);
+            if (bid.isValid() && bid.requiresClickConfirmation() && !isCancelled(bid)) return bid;
+        }
+        throw new IllegalArgumentException("Unknown confirmation campaign");
+    }
+
+    public AsyncTask<String> getClickConfirmationSecret(String bidId, String offerId) {
+        try {
+            AdBidEvent bid = confirmationBid(bidId, offerId);
+            return bid
+                .getDecryptedDelegatePayload(getSigner())
+                .then(payload -> {
+                    String secret = NGEUtils.safeString(payload.get("confirmationSecret"));
+                    if (!secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Invalid confirmation secret");
+                    return secret;
+                });
+        } catch (Exception error) {
+            return AsyncTask.failed(error);
+        }
+    }
+
+    public void confirmClick(String bidId, String offerId) {
+        confirmationBid(bidId, offerId);
+        clickConfirmations.confirm(bidId, offerId);
+    }
+
+    private void configurePaymentGate(DelegateNegotiationHandler negotiation, AdOfferEvent offer) {
+        negotiation.setPaymentGate(request ->
+            clickRecoveryReady.compose(ignored ->
+                clickConfirmations.awaitPayment(negotiation.getBidEvent().getId(), offer.getId(), request)
+            )
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    private void recoverPendingClicks() throws Exception {
+        AtomicReference<Consumer<Void>> complete = new AtomicReference<>();
+        AtomicReference<Consumer<Throwable>> fail = new AtomicReference<>();
+        clickRecoveryReady =
+            NGEPlatform
+                .get()
+                .wrapPromise((resolve, reject) -> {
+                    complete.set(resolve);
+                    fail.set(reject);
+                });
+        try {
+            Map<String, DelegateNegotiationHandler> restored = new LinkedHashMap<>();
+            Map<String, SignedNostrEvent> latest = new HashMap<>();
+            List<NostrFilter> filters = new ArrayList<>();
+            String delegateKey = getSigner().getPublicKey().await().asHex();
+            for (Map<String, Object> entry : clickConfirmations.recoverable()) {
+                String bidId = NGEUtils.safeString(entry.get("bid"));
+                BoundBid bound = negotiationListeners.get(bidId);
+                if (bound == null || !isActiveBid(bound)) continue;
+                SignedNostrEvent savedOffer = new SignedNostrEvent((Map<String, Object>) entry.get("offer"));
+                if (!savedOffer.verify()) throw new IllegalStateException("Invalid saved offer signature");
+                AdOfferEvent offer = (AdOfferEvent) AdNegotiationEvent.cast(getSigner(), savedOffer, null).await();
+                offer.checkValid();
+                if (
+                    !bidId.equals(savedOffer.getFirstTagFirstValue("d")) ||
+                    !getSigner().getPublicKey().await().asHex().equals(savedOffer.getFirstTagFirstValue("p"))
+                ) {
+                    throw new IllegalStateException("Saved offer does not belong to this campaign and delegate");
+                }
+                List<NostrPublicKey> viewers = bound.bidEvent().getTargetedOfferers();
+                List<NostrPublicKey> apps = bound.bidEvent().getTargetedApps();
+                if (
+                    (viewers != null && !viewers.contains(offer.getPubkey())) ||
+                    (apps != null && !apps.contains(offer.getAppPubkey()))
+                ) continue;
+                String address = NGEUtils.safeString(entry.get("payout"));
+                if (address.isEmpty() || address.length() > 2048) throw new IllegalStateException(
+                    "Invalid saved payout address"
+                );
+                LnUrl lnurl = new LnUrl(address);
+                DelegateNegotiationHandler negotiation = new DelegateNegotiationHandler(
+                    lnurl,
+                    getPool(),
+                    getSigner(),
+                    bound.bidEvent(),
+                    getMaxDiff(),
+                    invoiceNetwork
+                );
+                if (!filterNegotiations.apply(negotiation, offer).await()) continue;
+                negotiation.setDeadline(Instant.ofEpochSecond(NGEUtils.safeLong(entry.get("expires"))));
+                negotiation.open(offer);
+                negotiation.markAccepted();
+                negotiation.addListener(bound.listener());
+                configurePaymentGate(negotiation, offer);
+                registerNegotiation(negotiation, offer.getPubkey());
+                restored.put(offer.getId(), negotiation);
+                filters.add(
+                    new NostrFilter()
+                        .withKind(AdNegotiationEvent.KIND)
+                        .withTag("d", offer.getId())
+                        .withTag("p", delegateKey)
+                        .withAuthor(offer.getPubkey())
+                        .since(offer.getCreatedAt())
+                        .until(Instant.now())
+                );
+                if (entry.get("request") instanceof Map<?, ?>) {
+                    SignedNostrEvent request = new SignedNostrEvent((Map<String, Object>) entry.get("request"));
+                    if (!request.verify()) throw new IllegalStateException("Invalid saved payment request signature");
+                    latest.put(offer.getId(), request);
+                }
+            }
+            if (filters.isEmpty()) {
+                complete.get().accept(null);
+                return;
+            }
+            for (SignedNostrEvent event : fetchComplete(filters, MAX_RECOVERY_EVENTS, true)) {
+                String offerId = event.getFirstTagFirstValue("d");
+                DelegateNegotiationHandler negotiation = restored.get(offerId);
+                if (
+                    negotiation == null ||
+                    !event.verify() ||
+                    !negotiation.getOffer().getPubkey().equals(event.getPubkey()) ||
+                    !delegateKey.equals(event.getFirstTagFirstValue("p"))
+                ) continue;
+                SignedNostrEvent previous = latest.get(offerId);
+                if (
+                    previous == null ||
+                    event.getCreatedAt().isAfter(previous.getCreatedAt()) ||
+                    (event.getCreatedAt().equals(previous.getCreatedAt()) && event.getId().compareTo(previous.getId()) < 0)
+                ) {
+                    latest.put(offerId, event);
+                }
+            }
+            for (Map.Entry<String, DelegateNegotiationHandler> entry : restored.entrySet()) {
+                DelegateNegotiationHandler negotiation = entry.getValue();
+                SignedNostrEvent event = latest.get(entry.getKey());
+                if (event != null) {
+                    try {
+                        AdNegotiationEvent decoded = AdNegotiationEvent
+                            .cast(getSigner(), event, negotiation.getOffer())
+                            .await();
+                        decoded.checkValid();
+                        if (decoded instanceof AdBailEvent) negotiation.close(); else negotiation.onEvent(event);
+                    } catch (Exception invalid) {
+                        logger.log(Level.WARNING, "Discarding invalid recovered negotiation", invalid);
+                        negotiation.close();
+                    }
+                } else if (!negotiation.isClosed() && negotiation.getDeadline().isAfter(Instant.now())) {
+                    negotiation.acceptOffer(negotiation.getOffer()).await();
+                }
+            }
+            complete.get().accept(null);
+        } catch (Exception error) {
+            fail.get().accept(error);
+            throw error;
+        }
+    }
 
     public static class BoundBid {
 
@@ -170,6 +346,11 @@ public class DelegateService extends AbstractAdService {
     ) {
         super(pool, signer, taxonomy);
         this.tracker = tracker;
+        try {
+            clickConfirmations = new ClickConfirmationStore(null);
+        } catch (Exception error) {
+            throw new IllegalStateException(error);
+        }
         Logger.getLogger("org.ngengine.wallets.nip47.NWCWallet").setLevel(Level.WARNING);
         this.filterNegotiations =
             filterNegotiations != null
@@ -181,6 +362,7 @@ public class DelegateService extends AbstractAdService {
         registerCloser(() -> {
             negotiationListeners.values().forEach(BoundBid::close);
             negotiationListeners.clear();
+            clickConfirmations.close();
         });
         startService();
     }
@@ -326,6 +508,8 @@ public class DelegateService extends AbstractAdService {
             }
         }
 
+        recoverPendingClicks();
+
         NostrSubscription bidDelegationSub = getPool()
             .subscribe(
                 new NostrFilter().withKind(AdBidEvent.KIND).withTag("D", pubkeyHex).since(recoveryUntil.minusSeconds(1))
@@ -369,7 +553,7 @@ public class DelegateService extends AbstractAdService {
             AdNegotiationEvent
                 .cast(getSigner(), event, null)
                 .then(ev -> {
-                    if (!(ev instanceof AdOfferEvent) || !isActiveBid(b)) {
+                    if (!(ev instanceof AdOfferEvent) || !ev.isValid() || !isActiveBid(b)) {
                         releaseInFlightOffer(bidEvent.getId());
                         return null;
                     }
@@ -461,6 +645,19 @@ public class DelegateService extends AbstractAdService {
                                                     logger.info("Accepting offer: " + offer.getId());
                                                     // Install the handler before publishing the acceptance: a relay may
                                                     // deliver a counterparty reply before it acknowledges our publish.
+                                                    if (
+                                                        !clickConfirmations.accept(
+                                                            bidId,
+                                                            offer,
+                                                            neg.getDeadline(),
+                                                            bidEvent.requiresClickConfirmation(),
+                                                            lnurl.toBech32()
+                                                        )
+                                                    ) {
+                                                        neg.close();
+                                                        return AsyncTask.completed(null);
+                                                    }
+                                                    configurePaymentGate(neg, offer);
                                                     registerNegotiation(neg, offer.getPubkey());
                                                     return neg
                                                         .acceptOffer(offer)
@@ -537,6 +734,7 @@ public class DelegateService extends AbstractAdService {
                 )
         );
 
+        listeningReady = true;
         return NGEPlatform
             .get()
             .wrapPromise((res, rej) -> {
@@ -659,10 +857,8 @@ public class DelegateService extends AbstractAdService {
             wallet.close();
         }
 
-        private void refundUnusedRoutingReserve(String bidId, PayResponse payment) {
-            if (payment.feesPaid() == null) return;
-            long unused = maxRoutingFeeMsats - payment.feesPaid();
-            if (unused > 0) tracker.refund(bidId, "budget", unused);
+        private void settleRoutingFee(String bidId, PayResponse payment, long reserved, Long budgetWindow) {
+            tracker.settleRoutingFee(bidId, "budget", reserved, payment.feesPaid(), budgetWindow);
         }
 
         private boolean isDefinitiveWalletFailure(Throwable error) {
@@ -691,7 +887,13 @@ public class DelegateService extends AbstractAdService {
             AdBidEvent bidEvent = neg.getBidEvent();
             String bidId = bidEvent.getId();
             BoundBid boundBid = negotiationListeners.get(bidId);
-            if (boundBid == null || boundBid.listener() != this || !isActiveBid(boundBid)) {
+            if (
+                boundBid == null ||
+                boundBid.listener() != this ||
+                !isActiveBid(boundBid) ||
+                neg.isClosed() ||
+                !neg.getDeadline().isAfter(Instant.now())
+            ) {
                 logger.warning("Ignoring payment request for inactive or cancelled bid: " + bidId);
                 neg.bail(AdBailEvent.Reason.CANCELLED);
                 return;
@@ -700,7 +902,7 @@ public class DelegateService extends AbstractAdService {
                 .getDecryptedDelegatePayload(getSigner())
                 .then(payload -> {
                     try {
-                        if (!isActiveBid(boundBid)) {
+                        if (!isActiveBid(boundBid) || neg.isClosed() || !neg.getDeadline().isAfter(Instant.now())) {
                             neg.bail(AdBailEvent.Reason.CANCELLED);
                             return null;
                         }
@@ -708,6 +910,10 @@ public class DelegateService extends AbstractAdService {
                         // Reserve the actual outgoing amount atomically before contacting the wallet.
                         long dailyBudgetMsats = NGEUtils.safeLong(Objects.requireNonNull(payload.get("dailyBudget")));
                         long budgetResetInterval = 86400; // 1 day in seconds
+                        Long campaignRoutingFee = bidEvent.getMaxRoutingFeeMsats();
+                        long maxRoutingFeeMsats = campaignRoutingFee == null
+                            ? DelegateService.this.maxRoutingFeeMsats
+                            : campaignRoutingFee;
                         long payoutMsats = bidEvent.getBidMsats();
                         long feeMsats = calculateFee(payoutMsats);
                         boolean collectFee = feeCollector != null && feeMsats > 0;
@@ -717,13 +923,15 @@ public class DelegateService extends AbstractAdService {
                         long maxPayouts = bidEvent.getMaxPayouts();
                         long payoutResetInterval = bidEvent.getPayoutResetInterval().getSeconds();
 
-                        if (!tracker.tryConsume(bidId, "budget", budgetResetInterval, dailyBudgetMsats, totalMsats)) {
+                        Long budgetWindow = tracker.reserve(bidId, "budget", budgetResetInterval, dailyBudgetMsats, totalMsats);
+                        if (budgetWindow == null) {
                             logger.warning("Not enough daily budget left for bid: " + bidId);
                             neg.bail(AdBailEvent.Reason.OUT_OF_BUDGET);
                             return null;
                         }
-                        if (!tracker.tryConsume(bidId, "payouts", payoutResetInterval, maxPayouts, 1)) {
-                            tracker.refund(bidId, "budget", totalMsats);
+                        Long payoutWindow = tracker.reserve(bidId, "payouts", payoutResetInterval, maxPayouts, 1);
+                        if (payoutWindow == null) {
+                            tracker.refund(bidId, "budget", totalMsats, budgetWindow);
                             logger.warning("Max payouts reached for bid: " + bidId);
                             neg.bail(AdBailEvent.Reason.PAYOUT_LIMIT);
                             return null;
@@ -734,34 +942,37 @@ public class DelegateService extends AbstractAdService {
                             AsyncTask<PayResponse> paymentTask = null;
                             boolean cancelled;
                             synchronized (DelegateService.this) {
-                                cancelled = !isActiveBid(boundBid);
+                                cancelled =
+                                    !isActiveBid(boundBid) || neg.isClosed() || !neg.getDeadline().isAfter(Instant.now());
                                 if (!cancelled) {
                                     paymentTask =
                                         wallet.payInvoice(
                                             invoice,
                                             payoutMsats,
                                             maxRoutingFeeMsats,
-                                            Instant.now().plusSeconds(60),
+                                            neg.getDeadline().isBefore(Instant.now().plusSeconds(60))
+                                                ? neg.getDeadline()
+                                                : Instant.now().plusSeconds(60),
                                             invoiceNetwork
                                         );
                                 }
                             }
                             if (cancelled) {
                                 // Refunds await persistence; do not pin a carrier while holding the service monitor.
-                                tracker.refund(bidId, "budget", totalMsats);
-                                tracker.refund(bidId, "payouts", 1);
+                                tracker.refund(bidId, "budget", totalMsats, budgetWindow);
+                                tracker.refund(bidId, "payouts", 1, payoutWindow);
                                 neg.bail(AdBailEvent.Reason.CANCELLED);
                                 return null;
                             }
                             PayResponse payment = paymentTask.await();
-                            refundUnusedRoutingReserve(bidId, payment);
+                            settleRoutingFee(bidId, payment, maxRoutingFeeMsats, budgetWindow);
                             logger.finer("Invoice paid");
                         } catch (Exception paymentError) {
                             if (isDefinitiveWalletFailure(paymentError)) {
-                                tracker.refund(bidId, "budget", totalMsats);
-                                tracker.refund(bidId, "payouts", 1);
+                                tracker.refund(bidId, "budget", totalMsats, budgetWindow);
+                                tracker.refund(bidId, "payouts", 1, payoutWindow);
                             } else if (collectFee) {
-                                tracker.refund(bidId, "budget", Math.addExact(feeMsats, maxRoutingFeeMsats));
+                                tracker.refund(bidId, "budget", Math.addExact(feeMsats, maxRoutingFeeMsats), budgetWindow);
                             }
                             logger.log(
                                 Level.SEVERE,
@@ -774,6 +985,7 @@ public class DelegateService extends AbstractAdService {
                         // Funds have left the wallet. Complete locally before notification so a
                         // transient relay failure cannot make the same negotiation payable again.
                         neg.markCompleted();
+                        clickConfirmations.finish(neg.getOffer().getId(), "paid");
                         notifyPayout
                             .call("NOSTR-Ads: Payout for " + bidEvent.getAdId() + " completed!")
                             .catchException(ex -> {
@@ -815,12 +1027,17 @@ public class DelegateService extends AbstractAdService {
                                     );
                                 })
                                 .then(payment -> {
-                                    refundUnusedRoutingReserve(bidId, payment);
+                                    settleRoutingFee(bidId, payment, maxRoutingFeeMsats, budgetWindow);
                                     return payment;
                                 })
                                 .catchException(ex -> {
                                     if (!feePaymentSubmitted.get() || isDefinitiveWalletFailure(ex)) {
-                                        tracker.refund(bidId, "budget", Math.addExact(feeMsats, maxRoutingFeeMsats));
+                                        tracker.refund(
+                                            bidId,
+                                            "budget",
+                                            Math.addExact(feeMsats, maxRoutingFeeMsats),
+                                            budgetWindow
+                                        );
                                     }
                                     logger.log(Level.SEVERE, "Failed to pay fee for negotiation: " + bidEvent.getId(), ex);
                                 });
@@ -838,7 +1055,9 @@ public class DelegateService extends AbstractAdService {
         }
 
         @Override
-        public void onClose(NegotiationHandler neg, AdOfferEvent offer) {}
+        public void onClose(NegotiationHandler neg, AdOfferEvent offer) {
+            if (!isClosed() && offer != null) clickConfirmations.finish(offer.getId(), neg.isCompleted() ? "paid" : "closed");
+        }
     }
 
     public synchronized AsyncTask<Void> handleBid(AdBidEvent bidEvent) {
@@ -862,8 +1081,23 @@ public class DelegateService extends AbstractAdService {
                 boolean transferred = false;
                 try {
                     if (isClosed()) throw new IllegalStateException("Delegate service is closed");
+                    if (bidEvent.requiresClickConfirmation()) {
+                        if (!clickConfirmationEnabled) throw new IllegalArgumentException(
+                            "Click confirmation is not supported"
+                        );
+                        String secret = NGEUtils.safeString(payload.get("confirmationSecret"));
+                        if (!secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Missing confirmation secret");
+                    } else if (payload.containsKey("confirmationSecret")) {
+                        throw new IllegalArgumentException("Confirmation secret requires public click confirmation setting");
+                    }
                     String nwc = NGEUtils.safeString(Objects.requireNonNull(payload.get("nwc")));
-                    wallet = new SecureNWCWallet(new NWCUri(nwc));
+                    try {
+                        NWCUri walletUri = new NWCUri(nwc);
+                        walletUri.getSigner();
+                        wallet = new SecureNWCWallet(walletUri);
+                    } catch (Exception invalidUri) {
+                        throw new IllegalArgumentException("Invalid NWC connection");
+                    }
                     Listener listener = new Listener(wallet, tracker);
                     synchronized (DelegateService.this) {
                         cleanupExpiredBids();

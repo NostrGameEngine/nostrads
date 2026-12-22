@@ -209,7 +209,7 @@ public class AdsDisplayClient extends AbstractAdService {
                                 neg.setCounterpartyPenalty(neg.getLocalPenalty());
                             }
                         }
-                        notifyShown.accept("Ad shown successfully");
+                        notifyShown.accept("Ad clicked");
                         return null;
                     })
                     .catchException(ex -> {

@@ -10,14 +10,17 @@ package org.ngengine.nostrads;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,14 +38,96 @@ public class TestTracker {
     public void consumesActualAmountsAndRefunds() {
         Tracker tracker = tracker();
         try {
-            assertTrue(tracker.tryConsume("bid", "budget", 3600, 1000, 700));
+            Long window = tracker.reserve("bid", "budget", 3600, 1000, 700);
+            assertNotNull(window);
             assertFalse(tracker.tryConsume("bid", "budget", 3600, 1000, 301));
-            tracker.refund("bid", "budget", 200);
+            tracker.refund("bid", "budget", 200, window);
             assertTrue(tracker.tryConsume("bid", "budget", 3600, 1000, 400));
             assertEquals(900, tracker.getValue("bid", "budget"));
         } finally {
             tracker.close();
         }
+    }
+
+    @Test
+    public void priorWindowRefundCannotReduceCurrentUsage() throws Exception {
+        try (Tracker tracker = tracker()) {
+            Long oldWindow = tracker.reserve("bid", "budget", 1, 1000, 1000);
+            assertNotNull(oldWindow);
+            Thread.sleep(1100);
+            Long newWindow = tracker.reserve("bid", "budget", 1, 1000, 1000);
+            assertNotNull(newWindow);
+            tracker.refund("bid", "budget", 200, oldWindow);
+            tracker.settleRoutingFee("bid", "budget", 10, 500L, oldWindow);
+            assertEquals(1000, tracker.getValue("bid", "budget"));
+            assertFalse(tracker.tryConsume("bid", "budget", 1, 1000, 200));
+            tracker.refund("bid", "budget", 200, newWindow);
+            assertEquals(800, tracker.getValue("bid", "budget"));
+        }
+    }
+
+    @Test
+    public void settlesActualRoutingFeesIncludingOverspendAndUnknownFees() {
+        VStore store = NGEPlatform.get().getDataStore("unit-tests-fees-" + System.nanoTime(), "tracker");
+        try (Tracker tracker = new Tracker(store)) {
+            Long window = tracker.reserve("bid", "budget", 3600, 1000, 220);
+            assertNotNull(window);
+            tracker.settleRoutingFee("bid", "budget", 10, 2L, window);
+            tracker.settleRoutingFee("bid", "budget", 10, 15L, window);
+            assertEquals(217, tracker.getValue("bid", "budget"));
+            tracker.settleRoutingFee("bid", "budget", 10, null, window);
+            assertEquals(217, tracker.getValue("bid", "budget"));
+            tracker.settleRoutingFee("bid", "budget", 0, 800L, window);
+            assertEquals(1017, tracker.getValue("bid", "budget"));
+            assertFalse(tracker.tryConsume("bid", "budget", 3600, 1000, 1));
+        }
+        try (Tracker reloaded = new Tracker(store)) {
+            assertEquals(1017, reloaded.getValue("bid", "budget"));
+            assertFalse(reloaded.tryConsume("bid", "budget", 3600, 1000, 1));
+        }
+    }
+
+    @Test
+    public void lateFeeIsSettledInItsOriginalWindow() throws Exception {
+        AtomicReference<byte[]> saved = new AtomicReference<>();
+        VStore store = new VStore(null) {
+            @Override
+            public AsyncTask<Boolean> exists(String path) {
+                return AsyncTask.completed(saved.get() != null);
+            }
+
+            @Override
+            public AsyncTask<byte[]> readFully(String path) {
+                return AsyncTask.completed(saved.get());
+            }
+
+            @Override
+            public AsyncTask<Void> writeFully(String path, byte[] data) {
+                saved.set(data);
+                return AsyncTask.completed(null);
+            }
+        };
+        Long oldWindow;
+        try (Tracker tracker = new Tracker(store)) {
+            oldWindow = tracker.reserve("bid", "budget", 1, 1000, 500);
+            assertEquals(oldWindow, tracker.reserve("bid", "budget", 1, 1000, 500));
+            Thread.sleep(1100);
+            Long currentWindow = tracker.reserve("bid", "budget", 1, 1000, 1000);
+            assertNotNull(currentWindow);
+            tracker.settleRoutingFee("bid", "budget", 10, 30L, oldWindow);
+            assertEquals(1000, tracker.getValue("bid", "budget"));
+        }
+        Map<?, ?> state = NGEPlatform.get().fromJSON(new String(saved.get(), StandardCharsets.UTF_8), Map.class);
+        Map<?, ?> bid = (Map<?, ?>) state.get("bid");
+        Map<?, ?> budget = (Map<?, ?>) bid.get("budget");
+        Map<?, ?> previous = (Map<?, ?>) budget.get("previousWindows");
+        assertEquals(1020L, ((Number) previous.get(oldWindow.toString())).longValue());
+        try (Tracker reloaded = new Tracker(store)) {
+            reloaded.settleRoutingFee("bid", "budget", 10, 0L, oldWindow);
+        }
+        state = NGEPlatform.get().fromJSON(new String(saved.get(), StandardCharsets.UTF_8), Map.class);
+        previous = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) state.get("bid")).get("budget")).get("previousWindows");
+        assertEquals(1010L, ((Number) previous.get(oldWindow.toString())).longValue());
     }
 
     @Test
@@ -90,16 +175,53 @@ public class TestTracker {
             }
         };
         try (Tracker tracker = new Tracker(store)) {
-            assertTrue(tracker.tryConsume("bid", "budget", 3600, 1000, 700));
+            Long window = tracker.reserve("bid", "budget", 3600, 1000, 700);
+            assertNotNull(window);
             failWrite.set(true);
             assertThrows(IllegalStateException.class, () -> tracker.tryConsume("bid", "budget", 3600, 1000, 100));
             assertEquals(700, tracker.getValue("bid", "budget"));
-            assertThrows(IllegalStateException.class, () -> tracker.refund("bid", "budget", 200));
+            assertThrows(IllegalStateException.class, () -> tracker.refund("bid", "budget", 200, window));
             assertEquals(700, tracker.getValue("bid", "budget"));
             failWrite.set(false);
-            tracker.refund("bid", "budget", 200);
+            tracker.refund("bid", "budget", 200, window);
             assertTrue(tracker.tryConsume("bid", "budget", 3600, 1000, 500));
             assertEquals(1000, tracker.getValue("bid", "budget"));
+        }
+    }
+
+    @Test
+    public void failedNewWindowReservationRestoresPreviousWindow() throws Exception {
+        AtomicBoolean failWrite = new AtomicBoolean();
+        AtomicReference<byte[]> saved = new AtomicReference<>();
+        VStore store = new VStore(null) {
+            @Override
+            public AsyncTask<Boolean> exists(String path) {
+                return AsyncTask.completed(saved.get() != null);
+            }
+
+            @Override
+            public AsyncTask<byte[]> readFully(String path) {
+                return AsyncTask.completed(saved.get());
+            }
+
+            @Override
+            public AsyncTask<Void> writeFully(String path, byte[] data) {
+                if (failWrite.get()) return AsyncTask.failed(new IllegalStateException("Write rejected"));
+                saved.set(data);
+                return AsyncTask.completed(null);
+            }
+        };
+        try (Tracker tracker = new Tracker(store)) {
+            Long window = tracker.reserve("bid", "budget", 1, 1000, 100);
+            Thread.sleep(1100);
+            failWrite.set(true);
+            assertThrows(IllegalStateException.class, () -> tracker.reserve("bid", "budget", 1, 1000, 10));
+            failWrite.set(false);
+            tracker.settleRoutingFee("bid", "budget", 10, 20L, window);
+            Map<?, ?> state = NGEPlatform.get().fromJSON(new String(saved.get(), StandardCharsets.UTF_8), Map.class);
+            Map<?, ?> budget = (Map<?, ?>) ((Map<?, ?>) state.get("bid")).get("budget");
+            assertEquals(window.longValue(), ((Number) budget.get("lastReset")).longValue());
+            assertEquals(110L, ((Number) budget.get("value")).longValue());
         }
     }
 
@@ -142,9 +264,10 @@ public class TestTracker {
                 .ofVirtual()
                 .start(() -> {
                     try {
-                        assertTrue(tracker.tryConsume("virtual", "budget", 3600, 1000, 700));
+                        Long window = tracker.reserve("virtual", "budget", 3600, 1000, 700);
+                        assertNotNull(window);
                         assertFalse(tracker.tryConsume("virtual", "budget", 3600, 1000, 301));
-                        tracker.refund("virtual", "budget", 200);
+                        tracker.refund("virtual", "budget", 200, window);
                         assertTrue(tracker.tryConsume("virtual", "budget", 3600, 1000, 400));
                         assertEquals(900, tracker.getValue("virtual", "budget"));
                     } catch (Throwable error) {

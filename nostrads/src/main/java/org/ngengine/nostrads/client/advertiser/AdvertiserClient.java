@@ -137,7 +137,8 @@ public class AdvertiserClient {
         @Nullable Instant expireAt,
         // payouts limit
         @Nonnull Integer maxPayouts,
-        @Nonnull Duration payoutResetInterval
+        @Nonnull Duration payoutResetInterval,
+        @Nullable Long maxRoutingFeeMsats
     ) {
         if (id == null) {
             id = UniqueId.getNext();
@@ -180,12 +181,14 @@ public class AdvertiserClient {
         builder.withActionType(actionType);
         builder.withBidMsats(bidMsats);
         builder.withHoldTime(holdTime);
+        builder.withClickConfirmation(delegatePayload != null && delegatePayload.containsKey("confirmationSecret"));
         builder.withAspectRatio(aspectRatio);
         builder.withPriceSlot(priceSlot);
         if (expireAt != null) {
             builder.withExpiration(expireAt);
         }
 
+        if (maxRoutingFeeMsats != null) builder.withMaxRoutingFeeMsats(maxRoutingFeeMsats);
         builder.withDelegate(delegate, delegatePayload);
 
         builder.withPayoutLimit(maxPayouts, payoutResetInterval);

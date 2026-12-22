@@ -98,14 +98,15 @@ public class TestDisplayConfirmation {
                             AdSize.RECTANGLE_256x256,
                             "https://example.com",
                             null,
-                            AdActionType.ACTION,
+                            AdActionType.CLICK,
                             1000,
                             Duration.ofMinutes(5),
                             delegate.getPublicKey().await(),
                             null,
                             Instant.now().plusSeconds(300),
                             3,
-                            Duration.ofMinutes(5)
+                            Duration.ofMinutes(5),
+                            null
                         )
                         .await();
                 try (CapturingClient client = new CapturingClient(pool, offerer, taxonomy)) {

@@ -127,14 +127,15 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.VIEW,
+                AdActionType.CLICK,
                 1000,
                 Duration.ofSeconds(60 * 5),
                 NostrPrivateKey.generate().getPublicKey(),
                 null,
                 Instant.now().plusSeconds(60 * 5),
                 21,
-                Duration.ofSeconds(1)
+                Duration.ofSeconds(1),
+                null
             )
             .await();
 
@@ -162,12 +163,12 @@ public class TestAds {
         }
         assertNotNull(dTagValue);
         assertTrue(dTagValue.startsWith("nostr4j"));
-        assertEquals("639", tags.get(1).get(1));
-        assertEquals("text/plain", tags.get(2).get(1));
-        assertEquals("480x60", tags.get(3).get(1));
-        assertEquals("view", tags.get(4).get(1));
-        assertEquals("8:1", tags.get(5).get(1));
-        assertEquals("BTC1_000", tags.get(6).get(1));
+        assertEquals("639", bid.getFirstTagFirstValue("t"));
+        assertEquals("text/plain", bid.getFirstTagFirstValue("m"));
+        assertEquals("480x60", bid.getFirstTagFirstValue("s"));
+        assertEquals("click", bid.getFirstTagFirstValue("k"));
+        assertEquals("8:1", bid.getFirstTagFirstValue("S"));
+        assertEquals("BTC1_000", bid.getFirstTagFirstValue("f"));
         assertNotNull(expirationTagValue);
         assertNotNull(data.get("created_at"));
     }
@@ -223,14 +224,15 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.VIEW,
+                AdActionType.CLICK,
                 1000,
                 Duration.ofSeconds(30),
                 NostrPrivateKey.generate().getPublicKey(),
                 null,
                 Instant.now().plusSeconds(60),
                 21,
-                Duration.ofSeconds(1)
+                Duration.ofSeconds(1),
+                null
             )
             .await();
 
@@ -284,14 +286,15 @@ public class TestAds {
                     AdSize.HORIZONTAL_480x60,
                     "https://ngengine.org",
                     "Click here!",
-                    AdActionType.VIEW,
+                    AdActionType.CLICK,
                     1000,
                     Duration.ofSeconds(60 * 5),
                     NostrPrivateKey.generate().getPublicKey(),
                     null,
                     Instant.now().plusSeconds(60 * 5),
                     21,
-                    Duration.ofSeconds(1)
+                    Duration.ofSeconds(1),
+                    null
                 )
                 .await();
             (client.publishBid(bid)).await();
@@ -355,14 +358,15 @@ public class TestAds {
                     AdSize.HORIZONTAL_480x60,
                     "https://ngengine.org",
                     "Click here!",
-                    AdActionType.VIEW,
+                    AdActionType.CLICK,
                     1000,
                     Duration.ofSeconds(60 * 5),
                     NostrPrivateKey.generate().getPublicKey(),
                     null,
                     Instant.now().plusSeconds(60 * 5),
                     21,
-                    Duration.ofSeconds(1)
+                    Duration.ofSeconds(1),
+                    null
                 )
                 .await();
             System.out.println("Publishing bid: " + bid);
@@ -419,14 +423,15 @@ public class TestAds {
                     AdSize.HORIZONTAL_480x60,
                     "https://ngengine.org",
                     "Click here!",
-                    AdActionType.VIEW,
+                    AdActionType.CLICK,
                     1000,
                     Duration.ofSeconds(60 * 5),
                     NostrPrivateKey.generate().getPublicKey(),
                     null,
                     Instant.now().plusSeconds(60 * 5),
                     21,
-                    Duration.ofSeconds(1)
+                    Duration.ofSeconds(1),
+                    null
                 )
                 .await();
 
@@ -493,14 +498,15 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.VIEW,
+                AdActionType.CLICK,
                 2000,
                 Duration.ofSeconds(60 * 5),
                 NostrPrivateKey.generate().getPublicKey(),
                 null,
                 Instant.now().plusSeconds(60 * 5),
                 21,
-                Duration.ofSeconds(1)
+                Duration.ofSeconds(1),
+                null
             )
             .await();
 
@@ -591,14 +597,15 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.VIEW,
+                AdActionType.CLICK,
                 3000,
                 Duration.ofSeconds(60 * 5),
                 delegateKeyPair.getPublicKey(),
                 Map.of("nwc", nwc, "dailyBudget", 4000),
                 Instant.now().plusSeconds(60 * 5),
                 21,
-                Duration.ofSeconds(1)
+                Duration.ofSeconds(1),
+                null
             )
             .await();
 
@@ -619,14 +626,15 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.VIEW,
+                AdActionType.CLICK,
                 1000,
                 Duration.ofSeconds(60 * 5),
                 delegateKeyPair.getPublicKey(),
                 Map.of("nwc", nwc, "dailyBudget", 4000),
                 Instant.now().plusSeconds(60 * 5),
                 21,
-                Duration.ofSeconds(1)
+                Duration.ofSeconds(1),
+                null
             )
             .await();
 

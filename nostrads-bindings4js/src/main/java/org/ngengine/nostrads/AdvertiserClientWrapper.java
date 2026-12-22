@@ -48,6 +48,7 @@ import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostr4j.utils.UniqueId;
 import org.ngengine.nostrads.client.advertiser.AdvertiserClient;
+import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.types.AdActionType;
 import org.ngengine.nostrads.protocol.types.AdMimeType;
 import org.ngengine.nostrads.protocol.types.AdSize;
@@ -55,9 +56,11 @@ import org.ngengine.nostrads.protocol.types.AdTaxonomy;
 import org.ngengine.nostrads.types.BidCallback;
 import org.ngengine.nostrads.types.BidCancelCallback;
 import org.ngengine.nostrads.types.BidsCallback;
+import org.ngengine.nostrads.types.ConsoleDataCallback;
 import org.ngengine.nostrads.types.Nip01Callback;
 import org.ngengine.nostrads.types.PublicKeyCallback;
 import org.ngengine.nostrads.types.UploadCallback;
+import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.teavm.TeaVMJsConverter;
 import org.teavm.jso.JSExport;
 import org.teavm.jso.JSObject;
@@ -134,7 +137,6 @@ public class AdvertiserClientWrapper extends NostrAds {
                 String payload = Objects.requireNonNull(bid.getPayload(), "Payload is required");
                 String size = Objects.requireNonNull(bid.getSize(), "Size is required");
                 String link = Objects.requireNonNull(bid.getLink(), "Link is required");
-                String actionType = Objects.requireNonNull(bid.getActionType(), "Action type is required");
                 String context = bid.getContext();
 
                 // Get optional string properties
@@ -143,6 +145,15 @@ public class AdvertiserClientWrapper extends NostrAds {
 
                 String nwcUrl = Objects.requireNonNull(bid.getNwc(), "NWC URL is required");
                 int budgetMsats = bid.getDailyBudget();
+                double routingFeeValue = bid.getMaxRoutingFeeMsats();
+                if (
+                    !Double.isFinite(routingFeeValue) ||
+                    routingFeeValue < 0 ||
+                    routingFeeValue > 9007199254740991D ||
+                    Math.rint(routingFeeValue) != routingFeeValue
+                ) {
+                    throw new IllegalArgumentException("Invalid maximum routing fee");
+                }
 
                 // Get required numeric properties
                 long bidMsats = (long) bid.getBid();
@@ -182,18 +193,7 @@ public class AdvertiserClientWrapper extends NostrAds {
                 // Convert enums
                 AdMimeType mimeTypeEnum = AdMimeType.fromString(mimeType);
                 AdSize sizeEnum = Objects.requireNonNull(AdSize.fromString(size), "Invalid size: " + size);
-                AdActionType actionTypeEnum = AdActionType.fromValue(actionType);
-
-                // Create objects
-                Duration holdTimeDuration = Duration.ofSeconds(60);
-                switch (actionTypeEnum) {
-                    case ACTION:
-                        holdTimeDuration = Duration.ofSeconds(60 * 15); // 5 minutes
-                        break;
-                    case ATTENTION:
-                        holdTimeDuration = Duration.ofSeconds(60 * 5); // 2 minutes
-                        break;
-                }
+                Duration holdTimeDuration = Duration.ofMinutes(15);
 
                 NostrPublicKey delegatePublicKey = delegate != null ? pubkeyFromString(delegate) : null;
                 Instant expireAtInstant = expireAt > 0 ? Instant.ofEpochMilli(expireAt) : null;
@@ -201,6 +201,13 @@ public class AdvertiserClientWrapper extends NostrAds {
                 Map<String, Object> delegatePayload = new HashMap<>();
                 delegatePayload.put("nwc", nwcUrl);
                 delegatePayload.put("dailyBudget", budgetMsats);
+                String confirmationSecret = bid.getConfirmationSecret();
+                if (confirmationSecret != null && !confirmationSecret.isEmpty()) {
+                    if (!confirmationSecret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException(
+                        "Invalid confirmation secret"
+                    );
+                    delegatePayload.put("confirmationSecret", confirmationSecret);
+                }
 
                 // Call client
                 advClient
@@ -217,14 +224,15 @@ public class AdvertiserClientWrapper extends NostrAds {
                         sizeEnum,
                         link,
                         callToAction,
-                        actionTypeEnum,
+                        AdActionType.CLICK,
                         bidMsats,
                         holdTimeDuration,
                         delegatePublicKey,
                         delegatePayload,
                         expireAtInstant,
                         maxPayouts,
-                        payoutResetInterval
+                        payoutResetInterval,
+                        (long) routingFeeValue
                     )
                     .compose(bidEvent -> {
                         return advClient
@@ -240,6 +248,32 @@ public class AdvertiserClientWrapper extends NostrAds {
                     });
             } catch (Exception error) {
                 callback.accept(null, error.getMessage());
+            }
+        });
+    }
+
+    @JSExport
+    public void getConfirmationSetup(String eventJson, ConsoleDataCallback callback) {
+        ctx.run(() -> {
+            try {
+                init();
+                SignedNostrEvent event = new SignedNostrEvent(NGEPlatform.get().fromJSON(eventJson, Map.class));
+                if (!event.verify() || !event.getPubkey().equals(signer.getPublicKey().await())) {
+                    throw new IllegalArgumentException("Log in as the campaign owner to view its setup code");
+                }
+                AdBidEvent bid = new AdBidEvent(taxonomy, event);
+                if (!bid.requiresClickConfirmation()) throw new IllegalArgumentException("Click confirmation is disabled");
+                String encrypted = event.getFirstTag("D").get(1);
+                Map<String, Object> payload = NGEPlatform
+                    .get()
+                    .fromJSON(signer.decrypt(encrypted, bid.getDelegate()).await(), Map.class);
+                String secret = (String) payload.get("confirmationSecret");
+                if (secret == null || !secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException(
+                    "Invalid confirmation secret"
+                );
+                callback.accept(TeaVMJsConverter.toJSObject(Map.of("secret", secret)), null);
+            } catch (Exception error) {
+                callback.accept(null, "Could not decrypt setup code. Log in as the campaign owner and try again.");
             }
         });
     }

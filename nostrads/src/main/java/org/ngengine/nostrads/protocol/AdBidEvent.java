@@ -132,8 +132,28 @@ public class AdBidEvent extends AdEvent {
         return NGEUtils.safeLong(bid);
     }
 
+    @Nullable
+    public Long getMaxRoutingFeeMsats() {
+        Object value = getData("max_routing_fee_msats", false);
+        if (value == null) return null;
+        if (!(value instanceof Number)) throw new IllegalArgumentException("Invalid maximum routing fee");
+        double amount = ((Number) value).doubleValue();
+        if (!Double.isFinite(amount) || amount < 0 || amount > 9007199254740991D || Math.rint(amount) != amount) {
+            throw new IllegalArgumentException("Invalid maximum routing fee");
+        }
+        return (long) amount;
+    }
+
     public Duration getHoldTime() {
         return NGEUtils.safeDurationInSeconds(getData("hold_time", true));
+    }
+
+    public boolean requiresClickConfirmation() {
+        Object value = getData("click_confirmation", false);
+        if (value != null && !(value instanceof Boolean)) {
+            throw new IllegalArgumentException("Invalid click confirmation setting");
+        }
+        return Boolean.TRUE.equals(value);
     }
 
     public AdActionType getActionType() {
@@ -289,12 +309,13 @@ public class AdBidEvent extends AdEvent {
             throw new Exception("Invalid encrypted delegate payload");
         }
         String payload = getPayload();
-        String link = getLink();
+        String link = NGEUtils.safeString(getData("link", true));
         validateHttpsUrl(link, "link");
         long bidMsats = getBidMsats();
         if (bidMsats <= 0) throw new Exception("Bid amount must be positive");
+        getMaxRoutingFeeMsats();
         Duration holdTime = getHoldTime();
-        if (holdTime.isNegative() || holdTime.compareTo(MAX_HOLD_TIME) > 0) {
+        if (holdTime.isZero() || holdTime.isNegative() || holdTime.compareTo(MAX_HOLD_TIME) > 0) {
             throw new Exception("Invalid hold time");
         }
         int maxPayouts = getMaxPayouts();
@@ -308,6 +329,15 @@ public class AdBidEvent extends AdEvent {
             throw new Exception("Invalid payout reset interval");
         }
         getActionType();
+        if (requiresClickConfirmation()) {
+            String query = URI.create(link).getRawQuery();
+            long parameters = query == null
+                ? 0
+                : java.util.Arrays.stream(query.split("&")).filter(part -> part.equals("nostrads_offer=$OFFER_ID")).count();
+            if (parameters != 1 || link.indexOf("$OFFER_ID") != link.lastIndexOf("$OFFER_ID")) {
+                throw new Exception("Confirmed clicks require nostrads_offer=$OFFER_ID in the landing URL");
+            }
+        }
         AdMimeType mimeType = getMIMEType();
         if (mimeType == AdMimeType.TEXT_PLAIN) {
             if (payload.length() > MAX_TEXT_PAYLOAD_LENGTH) throw new Exception("Text payload is too long");
@@ -353,6 +383,7 @@ public class AdBidEvent extends AdEvent {
         public BidBuilder(AdTaxonomy taxonomy, String adId) {
             this.event = new UnsignedNostrEvent();
             this.event.withKind(KIND);
+            this.event.withTag("k", "click");
             this.event.withTag("d", adId);
             this.taxonomy = taxonomy;
             this.content.put("hold_time", 60);
@@ -398,14 +429,25 @@ public class AdBidEvent extends AdEvent {
             return this;
         }
 
+        public BidBuilder withMaxRoutingFeeMsats(long amount) {
+            if (amount < 0 || amount > 9007199254740991L) throw new IllegalArgumentException("Invalid maximum routing fee");
+            this.content.put("max_routing_fee_msats", amount);
+            return this;
+        }
+
         public BidBuilder withHoldTime(Duration holdTime) {
             if (holdTime.isNegative()) throw new IllegalArgumentException("Hold time cannot be negative");
             this.content.put("hold_time", holdTime.getSeconds());
             return this;
         }
 
+        public BidBuilder withClickConfirmation(boolean required) {
+            this.content.put("click_confirmation", required);
+            return this;
+        }
+
         public BidBuilder withActionType(AdActionType actionType) {
-            this.event.withTag("k", actionType.getValue());
+            Objects.requireNonNull(actionType);
             return this;
         }
 

@@ -58,7 +58,6 @@ export async function runPublicationTests() {
             payload: 'Test advertisement',
             size: '480x60',
             link: 'https://example.com',
-            actionType: 'view',
             context: null,
             callToAction: null,
             category: [],
@@ -68,6 +67,7 @@ export async function runPublicationTests() {
             delegate: NostrAds.getPublicKey('0'.repeat(63) + '2'),
             nwc: 'offline-test-value',
             dailyBudget: 10000,
+            maxRoutingFeeMsats: 10000,
             bid: 1000,
             holdTime: 60,
             expire_at: Date.now() + 300000,
@@ -90,6 +90,7 @@ export async function runPublicationTests() {
             const result = await withTimeout(publication, accepted ? 'accepted publication' : 'rejected publication');
             if (accepted) {
                 assert(result.event?.id && !result.error, 'successful publication was not returned');
+                assert(JSON.parse(result.event.content).max_routing_fee_msats === 10000, 'routing fee was not published');
             } else {
                 assert(
                     String(result.error).includes('Failed to achieve required acknowledgements'),

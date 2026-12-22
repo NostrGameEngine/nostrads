@@ -34,6 +34,7 @@ package org.ngengine.nostrads;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -200,6 +201,8 @@ public class DelegateServer {
 
         AdTaxonomy taxonomy = new AdTaxonomy();
 
+        String confirmationUrl = (String) config.get("confirmationUrl");
+        if (confirmationUrl != null) AdProfileMetadata.confirmationEndpoint(confirmationUrl);
         Tracker tracker = new Tracker(trackerStore);
         DelegateService service = new DelegateService(
             pool,
@@ -210,11 +213,25 @@ public class DelegateServer {
             new PenaltyStorage(penaltyStore),
             tracker
         );
+        service.setClickConfirmationStore(
+            NGEPlatform.get().getDataStore("nostrads-delegate-" + name, "clicks"),
+            confirmationUrl != null
+        );
+        ClickConfirmationApi confirmationApi = confirmationUrl == null
+            ? null
+            : new ClickConfirmationApi(
+                service,
+                new InetSocketAddress(
+                    (String) config.getOrDefault("confirmationBind", "127.0.0.1"),
+                    (Integer) config.getOrDefault("confirmationPort", 8090)
+                )
+            );
         Runtime
             .getRuntime()
             .addShutdownHook(
                 new Thread(
                     () -> {
+                        if (confirmationApi != null) confirmationApi.close();
                         service.close();
                         tracker.close();
                         pool.close();
@@ -235,6 +252,8 @@ public class DelegateServer {
             NGEUtils.safeLong(config.getOrDefault("maxFeeMsats", 10000L)),
             collectorLnAddress == null ? null : new LnAddress(collectorLnAddress)
         );
+
+        if (confirmationApi != null) confirmationApi.start();
 
         Nip01UserMetadata userMetadata = null;
         try {
@@ -264,6 +283,11 @@ public class DelegateServer {
                     NGEUtils.safeLong(config.getOrDefault("maxFeeMsats", 10000L))
                 )
         );
+
+        userMetadata.metadata.remove(AdProfileMetadata.CLICK_CONFIRMATION);
+        if (confirmationUrl != null) {
+            userMetadata.metadata.put(AdProfileMetadata.CLICK_CONFIRMATION, Map.of("version", 1, "url", confirmationUrl));
+        }
 
         try {
             var profileEvent = new NostrKeyPairSigner(keyPair).sign(AdProfileMetadata.delegateEvent(userMetadata)).await();
@@ -417,6 +441,17 @@ public class DelegateServer {
                         break;
                     case "--picture":
                         config.put("picture", args[++i]);
+                        break;
+                    case "--confirmation-url":
+                        config.put("confirmationUrl", AdProfileMetadata.confirmationEndpoint(args[++i]));
+                        break;
+                    case "--confirmation-bind":
+                        config.put("confirmationBind", args[++i]);
+                        break;
+                    case "--confirmation-port":
+                        int port = Integer.parseInt(args[++i]);
+                        if (port < 1 || port > 65535) throw new IllegalArgumentException("Invalid confirmation port");
+                        config.put("confirmationPort", port);
                         break;
                     case "--max-campaigns-per-advertiser":
                         {

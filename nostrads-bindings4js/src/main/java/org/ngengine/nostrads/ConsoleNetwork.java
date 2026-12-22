@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import org.ngengine.nostr4j.NostrFilter;
 import org.ngengine.nostr4j.NostrPool;
+import org.ngengine.nostr4j.event.NostrEvent;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.signer.NostrSigner;
@@ -93,12 +94,15 @@ public class ConsoleNetwork {
             try {
                 pool = newPool();
                 for (String relay : relays) pool.ensureRelay(relay);
-                List<SignedNostrEvent> events = pool
-                    .fetch(AdProfileMetadata.delegateFilter().limit(100), 100, true, Duration.ofSeconds(8))
-                    .await();
+                NostrFilter query = AdProfileMetadata.delegateFilter().limit(100);
+                List<SignedNostrEvent> events = pool.fetch(query, 100, true, Duration.ofSeconds(8)).await();
                 Map<String, SignedNostrEvent> profiles = new LinkedHashMap<>();
                 for (SignedNostrEvent event : events) {
+                    if (event.getCreatedAt().isAfter(Instant.now()) || !query.matches(event)) continue;
                     if (!AdProfileMetadata.hasRole(event, AdProfileMetadata.DELEGATE)) continue;
+                    if (
+                        !event.getId().equals(NostrEvent.computeEventId(event.getPubkey().asHex(), event)) || !event.verify()
+                    ) continue;
                     String key = event.getPubkey().asHex();
                     SignedNostrEvent previous = profiles.get(key);
                     if (

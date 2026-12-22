@@ -24,7 +24,7 @@ const fixture = signEvent(
         tags: [
             ['d', 'console-test'],
             ['m', 'text/plain'],
-            ['k', 'link'],
+            ['k', 'click'],
             ['s', '480x60'],
             ['expiration', String(now + 86400)],
         ],
@@ -46,7 +46,7 @@ const imageFixture = signEvent(
         tags: [
             ['d', 'console-image-test'],
             ['m', 'image/png'],
-            ['k', 'link'],
+            ['k', 'click'],
             ['s', '256x256'],
             ['expiration', String(now + 86400)],
         ],
@@ -135,6 +135,7 @@ try {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.locator('#createNew').click();
     await page.waitForFunction(() => document.querySelectorAll('#adForm .choices').length === 2);
+    assert.equal(await page.locator('#maxRoutingFeeMsats').inputValue(), '10');
     assert.equal(
         await page.evaluate(async () => (await import('/src/console/components/session.js')).getSession().pubkey),
         pubkey,

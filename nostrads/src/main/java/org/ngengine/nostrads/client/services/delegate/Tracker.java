@@ -95,6 +95,10 @@ public class Tracker implements Closeable {
     }
 
     public boolean tryConsume(String key, String counter, long resetIntervalSeconds, long maxValue, long amount) {
+        return reserve(key, counter, resetIntervalSeconds, maxValue, amount) != null;
+    }
+
+    public Long reserve(String key, String counter, long resetIntervalSeconds, long maxValue, long amount) {
         acquireStateLock();
         try {
             validateName(key, "tracker key");
@@ -113,38 +117,60 @@ public class Tracker implements Closeable {
                 counter,
                 k -> new TrackedCounter(0, 0, resetIntervalSeconds, maxValue)
             );
+            long previousValue = tc.value;
+            long previousReset = tc.lastReset;
+            long previousInterval = tc.resetIntervalSeconds;
+            long previousMax = tc.maxValue;
+            Map<Long, Long> previousWindows = new LinkedHashMap<>(tc.previousWindows);
             tc.resetIntervalSeconds = resetIntervalSeconds;
             tc.maxValue = maxValue;
+            if (amount > maxValue) {
+                tc.resetIntervalSeconds = previousInterval;
+                tc.maxValue = previousMax;
+                return null;
+            }
             Instant now = Instant.now();
             if (tc.lastReset == 0 || now.getEpochSecond() - tc.lastReset >= tc.resetIntervalSeconds) {
+                if (tc.lastReset != 0) {
+                    tc.previousWindows.put(tc.lastReset, tc.value);
+                    while (tc.previousWindows.size() > 3) tc.previousWindows.remove(
+                        tc.previousWindows.keySet().iterator().next()
+                    );
+                }
                 tc.value = 0;
                 tc.lastReset = now.getEpochSecond();
             }
             if (tc.value > maxValue || amount > maxValue - tc.value) {
-                return false;
+                tc.resetIntervalSeconds = previousInterval;
+                tc.maxValue = previousMax;
+                return null;
             }
-            long previous = tc.value;
             tc.value += amount;
             try {
                 commit();
             } catch (RuntimeException e) {
-                tc.value = previous;
+                tc.value = previousValue;
+                tc.lastReset = previousReset;
+                tc.resetIntervalSeconds = previousInterval;
+                tc.maxValue = previousMax;
+                tc.previousWindows.clear();
+                tc.previousWindows.putAll(previousWindows);
                 throw e;
             }
-            return true;
+            return tc.lastReset;
         } finally {
             releaseStateLock();
         }
     }
 
-    public void refund(String key, String counter, long amount) {
+    public void refund(String key, String counter, long amount, Long window) {
         acquireStateLock();
         try {
             if (amount <= 0) return;
             Map<String, TrackedCounter> counters = tracked.get(key);
             if (counters == null) return;
             TrackedCounter tc = counters.get(counter);
-            if (tc == null) return;
+            if (tc == null || window == null || tc.lastReset != window.longValue()) return;
             Instant now = Instant.now();
             if (tc.lastReset == 0 || now.getEpochSecond() - tc.lastReset >= tc.resetIntervalSeconds) {
                 return;
@@ -155,6 +181,37 @@ public class Tracker implements Closeable {
                 commit();
             } catch (RuntimeException e) {
                 tc.value = previous;
+                throw e;
+            }
+        } finally {
+            releaseStateLock();
+        }
+    }
+
+    public void settleRoutingFee(String key, String counter, long reserved, Long actual, Long window) {
+        if (reserved < 0 || (actual != null && actual < 0)) throw new IllegalArgumentException("Invalid routing fee");
+        if (actual == null || window == null) return;
+        acquireStateLock();
+        try {
+            Map<String, TrackedCounter> counters = tracked.get(key);
+            TrackedCounter tc = counters == null ? null : counters.get(counter);
+            if (tc == null) return;
+            boolean current = tc.lastReset == window.longValue();
+            Long saved = current ? tc.value : tc.previousWindows.get(window);
+            if (saved == null) return;
+            long previous = saved;
+            long adjusted;
+            if (actual <= reserved) {
+                adjusted = Math.max(0, previous - (reserved - actual));
+            } else {
+                long additional = actual - reserved;
+                adjusted = additional > Long.MAX_VALUE - previous ? Long.MAX_VALUE : previous + additional;
+            }
+            if (current) tc.value = adjusted; else tc.previousWindows.put(window, adjusted);
+            try {
+                commit();
+            } catch (RuntimeException e) {
+                if (current) tc.value = previous; else tc.previousWindows.put(window, previous);
                 throw e;
             }
         } finally {
@@ -275,6 +332,7 @@ public class Tracker implements Closeable {
         long lastReset;
         long resetIntervalSeconds;
         long maxValue;
+        final Map<Long, Long> previousWindows = new LinkedHashMap<>();
 
         TrackedCounter(long value, long lastReset, long resetIntervalSeconds, long maxValue) {
             this.value = value;
@@ -289,16 +347,38 @@ public class Tracker implements Closeable {
             m.put("lastReset", lastReset);
             m.put("resetIntervalSeconds", resetIntervalSeconds);
             m.put("maxValue", maxValue);
+            Map<String, Long> previous = new LinkedHashMap<>();
+            previousWindows.forEach((window, amount) -> previous.put(window.toString(), amount));
+            if (!previous.isEmpty()) m.put("previousWindows", previous);
             return m;
         }
 
         static TrackedCounter fromMap(Map<String, Object> m) {
-            return new TrackedCounter(
+            TrackedCounter counter = new TrackedCounter(
                 ((Number) m.getOrDefault("value", 0)).longValue(),
                 ((Number) m.getOrDefault("lastReset", 0)).longValue(),
                 ((Number) m.getOrDefault("resetIntervalSeconds", 0)).longValue(),
                 ((Number) m.getOrDefault("maxValue", 0)).longValue()
             );
+            Object previous = m.get("previousWindows");
+            if (previous != null) {
+                if (!(previous instanceof Map<?, ?>) || ((Map<?, ?>) previous).size() > 3) {
+                    throw new IllegalStateException("Invalid previous tracker windows");
+                }
+                Map<?, ?> windows = (Map<?, ?>) previous;
+                java.util.TreeMap<Long, Long> ordered = new java.util.TreeMap<>();
+                windows.forEach((key, value) -> {
+                    if (!(key instanceof String) || !(value instanceof Number)) throw new IllegalStateException(
+                        "Invalid previous tracker window"
+                    );
+                    long timestamp = Long.parseLong((String) key);
+                    long amount = ((Number) value).longValue();
+                    if (timestamp <= 0 || amount < 0) throw new IllegalStateException("Invalid previous tracker window");
+                    ordered.put(timestamp, amount);
+                });
+                counter.previousWindows.putAll(ordered);
+            }
+            return counter;
         }
     }
 }

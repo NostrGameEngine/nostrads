@@ -186,6 +186,7 @@ async function prepareSpace(el, globalOptions, timeout) {
             retry();
             if (cancelled !== true) throw new Error("Worker did not cancel the ad offer");
         }, {
+            offerId,
             allowedImageOrigins: globalOptions.allowedImageOrigins ?? []
         });
     } catch (e) {

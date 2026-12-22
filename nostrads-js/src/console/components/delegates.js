@@ -55,6 +55,7 @@ export async function setupDelegates(view, lifecycle) {
     };
     const approved = key => verified.has(identity(key));
     function render() {
+        view.dispatchEvent(new Event('nostrads:delegate-selection'));
         cards.replaceChildren();
         const sorted = [...candidates.values()].sort((a, b) => Number(approved(b.pubkey)) - Number(approved(a.pubkey)));
         for (const item of sorted) {
@@ -88,6 +89,13 @@ export async function setupDelegates(view, lifecycle) {
                 input.value = item.pubkey;
                 input.dispatchEvent(new Event('input', {bubbles: true}));
             });
+            const confirmation = item['nostrads:click_confirmation'];
+            if (confirmation?.version === 1 && safeLinkUrl(confirmation.url)) {
+                const capability = document.createElement('span');
+                capability.className = 'delegate-fees';
+                capability.textContent = 'Website click confirmation';
+                select.appendChild(capability);
+            }
             card.appendChild(select);
             const website = safeLinkUrl(item.website);
             if (website) {
@@ -131,4 +139,11 @@ export async function setupDelegates(view, lifecycle) {
     }).catch(() => {
         if (lifecycle.active) status.textContent = 'Could not load delegates. You can enter a public key below.';
     });
+    return {getProfile(pubkey) {
+        try { return candidates.get(identity(pubkey)) ?? null; }
+        catch (_) { return null; }
+    }, getSelectedProfile() {
+        try { return candidates.get(identity(input.value.trim().toLowerCase())) ?? null; }
+        catch (_) { return null; }
+    }};
 }

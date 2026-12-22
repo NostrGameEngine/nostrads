@@ -42,6 +42,9 @@ public interface BidInputObject extends JSObject {
     int getDailyBudget();
 
     @JSProperty
+    double getMaxRoutingFeeMsats();
+
+    @JSProperty
     String getContext();
 
     @JSProperty
@@ -60,7 +63,7 @@ public interface BidInputObject extends JSObject {
     String getLink();
 
     @JSProperty
-    String getActionType();
+    String getConfirmationSecret();
 
     @JSProperty(value = "callToAction")
     String getCallToAction();

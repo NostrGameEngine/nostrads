@@ -31,7 +31,7 @@ export async function testSite(runtime, page) {
                 content:JSON.stringify({payload:text ? 'A fictional message from orbit.' : ${JSON.stringify(
                     imageUrl
                 )},link:'https://example.com',description:'Network fixture',call_to_action:'Open'}),
-                tags:[['m',text ? 'text/plain' : 'image/png'],['k','link']]
+                tags:[['m',text ? 'text/plain' : 'image/png'],['k','click']]
             }, 'fixture-' + request.args[0].uid]);
             }
         };
@@ -101,7 +101,7 @@ export async function testSite(runtime, page) {
     assert.equal(
         (await worker.evaluate(() => self.invocations)).filter((x) => x.method === 'confirmAd').length,
         0,
-        'link ads confirmed without a click'
+        'ads confirmed without a click'
     );
     await page.locator('#demo-format').selectOption('landscape');
     await page.waitForFunction(() => document.querySelector('.demo-landscape')?.hasAttribute('nostrads-uid'));

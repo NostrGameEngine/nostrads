@@ -112,3 +112,10 @@ task walletBudgetTest(type: Exec) {
 }
 
 browserConsoleTest.dependsOn encryptedSessionTest, walletBudgetTest
+
+task clickConfirmationTest(type: Exec) {
+    group = 'verification'
+    commandLine 'node', 'scripts/test-click-confirmation.mjs'
+}
+
+browserConsoleNetworkTest.dependsOn clickConfirmationTest

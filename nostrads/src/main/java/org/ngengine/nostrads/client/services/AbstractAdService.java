@@ -60,6 +60,7 @@ import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostr4j.signer.NostrSigner;
 import org.ngengine.nostrads.client.negotiation.NegotiationHandler;
+import org.ngengine.nostrads.client.negotiation.OffererNegotiationHandler;
 import org.ngengine.nostrads.client.services.delegate.DelegateService;
 import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.negotiation.AdBailEvent;
@@ -133,7 +134,15 @@ public abstract class AbstractAdService implements Closeable {
             executor.close();
             for (NegotiationHandler negotiation : activeNegotiations) {
                 try {
-                    if (!negotiation.isCompleted()) {
+                    if (
+                        this instanceof DelegateService ||
+                        (
+                            negotiation instanceof OffererNegotiationHandler &&
+                            ((OffererNegotiationHandler) negotiation).hasRequestedPayment()
+                        )
+                    ) {
+                        negotiation.close();
+                    } else if (!negotiation.isCompleted()) {
                         negotiation
                             .bail(
                                 (this instanceof DelegateService)
@@ -573,7 +582,7 @@ public abstract class AbstractAdService implements Closeable {
                             negotiation.close();
                         } else if (
                             // check for expired hold time
-                            negotiation.getCreatedAt().plus(negotiation.getBidEvent().getHoldTime()).isBefore(Instant.now()) ||
+                            !negotiation.getDeadline().isAfter(Instant.now()) ||
                             (
                                 !negotiation.isAccepted() &&
                                 negotiation.getCreatedAt().plus(negotiationAcceptanceTimeout).isBefore(Instant.now())

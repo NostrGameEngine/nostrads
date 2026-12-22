@@ -15,19 +15,10 @@
             <label for="link"><span>Landing page</span><small>Where people go when they click your ad.</small></label>
             <input type="url" name="link" placeholder="https://example.com" required />
             <label for="bid"
-                ><span>Bid per action (sats)</span
-                ><small>The amount you offer for each click, view or engagement.</small></label
+                ><span>Bid per click (sats)</span
+                ><small>The amount you offer for each click.</small></label
             >
             <input type="number" cnvTo="sats" name="bid" min="0.001" step="0.001" placeholder="50" required />
-            <label for="actionType"><span>Pay for</span></label>
-            <select name="actionType" alias="k" required>
-                <option value="link" title="Pay when someone clicks your ad and opens the landing page." selected>
-                    Clicks
-                </option>
-                <option value="view" title="Pay when your ad is shown.">Views</option>
-                <option value="attention" title="Pay for engagement with your ad.">Engagement</option>
-            </select>
-            <div class="description-box" id="actionDesc"></div>
             <label for="expiration"><span>End date</span><small>Choose when the ad stops running.</small></label>
             <input type="date" alias="expiration" name="expire_at" required />
         </div>
@@ -144,6 +135,10 @@
             >
             <p id="nwcInfo" class="wallet-mode-note" hidden></p>
             <input id="nwc" type="password" name="nwc" placeholder="nostr+walletconnect://…" required />
+            <label for="maxRoutingFeeMsats"><span>Maximum routing fee per payment (sats)</span>
+                <small>Set this to the routing fee limit configured in your wallet. It is reserved for each payment and does not change the wallet’s settings.</small>
+            </label>
+            <input id="maxRoutingFeeMsats" type="number" name="maxRoutingFeeMsats" alias="max_routing_fee_msats" cnvTo="sats" value="10" min="0" step="0.001" required />
             <p id="wallet-budget-status" role="status" aria-live="polite"></p>
             <div class="wallet-warning" id="wallet-limit-warning" hidden>
                 <strong>Check your wallet’s spending limit</strong>
@@ -170,6 +165,21 @@
                 required
             />
             <p id="delegate-trust-warning" class="wallet-warning" hidden>This delegate is not verified by NostrAds. It receives your NWC connection and can spend its allowance or fail to pay publishers. Only choose a provider you trust.</p>
+            <label class="wallet-confirm"><input type="checkbox" id="click-confirmation" name="clickConfirmation" alias="click_confirmation" disabled><span>Require confirmation from my website before paying for a click</span></label>
+            <p id="click-confirmation-status" class="muted" role="status">Choose a delegate that supports website confirmation.</p>
+            <details id="confirmation-setup" hidden>
+                <summary>Website setup code</summary>
+                <p>Install this on your website’s server. Keep the secret in the server environment, away from public JavaScript.</p>
+                <label for="confirmation-secret">NOSTRADS_CONFIRMATION_SECRET</label>
+                <input id="confirmation-secret" type="password" readonly autocomplete="off">
+                <button type="button" id="copy-confirmation-secret">Copy secret</button>
+                <label for="confirmation-language">Server language</label>
+                <select id="confirmation-language"><option value="node">Node.js / Express</option><option value="php">PHP</option><option value="python">Python / Flask</option></select>
+                <button type="button" id="load-confirmation-setup">Show setup code</button>
+                <pre><code id="confirmation-code"></code></pre>
+                <button type="button" id="copy-confirmation-code" hidden>Copy code</button>
+                <p id="confirmation-setup-status" role="status"></p>
+            </details>
         </div>
     </section>
     <div id="previewContainer"><div id="preview" class="nostr-ddspace"></div></div>

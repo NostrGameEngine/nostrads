@@ -1,7 +1,7 @@
 # Nostr Ads Network
 
 Decentralized advertising on top of nostr. 
-[draft nip-ADS](https://ngengine.org/docs/nip-drafts/nip-ADS/).
+[draft NIP-AD](NIP-AD.md).
 
 
 
@@ -107,7 +107,7 @@ By default leaving this unset will generate a new random private key for the use
 
 ##### `priceSlot: "BTC..."`
 
-the minimum price that the ad must pay to be displayed in the ad spaces. Must be chosen from this list: [Price Slot](https://ngengine.org/docs/nip-drafts/nip-ADS/#ad-id).
+the minimum price that the ad must pay to be displayed in the ad spaces. Must be chosen from this list: [Price Slot](NIP-AD.md#price-slot).
 This filters out low-paying ads. By default it is set to `BTC1_000`.
 
 ##### `category: [...]`
@@ -121,9 +121,8 @@ a list of language codes to allow in the ad space (eg ["en","it"]). Must be chos
 ##### `advertisersWhitelist: [...]`
 list of npubs of advertisers that are allowed to display ads, this can be used to effectively implement adblocking logic. Leave unset to allow all advertisers.
 
-
 ##### `mimeTypes: [...]`
-a list of mime types to allow in the ad space,   Must be chosen from this list: [Mime Types](https://ngengine.org/docs/nip-drafts/nip-ADS/#mime-type). Leave unset to allow all mime types.
+a list of mime types to allow in the ad space,   Must be chosen from this list: [Mime Types](NIP-AD.md#mime-type). Leave unset to allow all mime types.
 
 
 > [!TIP]
@@ -145,7 +144,7 @@ To define an ad space you can use this html snippet:
 
 
 
-`width: 250px; height: 250px;` are valid dimensions for the ad chosen from this list: [Ad size and Aspect ratio](https://ngengine.org/docs/nip-drafts/nip-ADS/#ad-size-and-aspect-ratio).
+`width: 250px; height: 250px;` are valid dimensions for the ad chosen from this list: [Ad size and Aspect ratio](NIP-AD.md#ad-size-and-aspect-ratio).
 
 
 > [!TIP]

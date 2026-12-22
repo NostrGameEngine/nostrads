@@ -336,7 +336,7 @@ async function dashboard(epoch) {
             }
             const heading = document.createElement('div');
             heading.className = 'campaign-columns';
-            for (const title of ['Campaign', 'Status', 'Bid / action', 'End date', '']) heading.append(textCell(title));
+            for (const title of ['Campaign', 'Status', 'Bid / click', 'End date', '']) heading.append(textCell(title));
             list.append(heading);
             for (const item of visible) {
                 const row = document.createElement('button');
@@ -377,8 +377,7 @@ async function dashboard(epoch) {
                 );
                 bid.append(
                     textCell(
-                        { link: 'per click', view: 'per view', attention: 'per attention' }[item.action] ||
-                            'per action',
+                        'per click',
                         'muted'
                     )
                 );

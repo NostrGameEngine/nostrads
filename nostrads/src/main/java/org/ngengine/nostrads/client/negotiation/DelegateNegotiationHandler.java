@@ -34,6 +34,7 @@ package org.ngengine.nostrads.client.negotiation;
 import jakarta.annotation.Nonnull;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.ngengine.bolt11.Bolt11NetworkType;
@@ -59,7 +60,15 @@ public class DelegateNegotiationHandler extends NegotiationHandler {
     private static final Logger logger = Logger.getLogger(DelegateNegotiationHandler.class.getName());
     private final LnUrl lnurl;
     private final Bolt11NetworkType invoiceNetwork;
-    private final AtomicBoolean paid = new AtomicBoolean(false);
+    private final AtomicBoolean paymentRequested = new AtomicBoolean(false);
+    private Function<AdPaymentRequestEvent, AsyncTask<Void>> paymentGate = event ->
+        getBidEvent().requiresClickConfirmation()
+            ? AsyncTask.failed(new IllegalStateException("No click confirmation service configured"))
+            : AsyncTask.completed(null);
+
+    public void setPaymentGate(Function<AdPaymentRequestEvent, AsyncTask<Void>> gate) {
+        paymentGate = java.util.Objects.requireNonNull(gate);
+    }
 
     /**
      * Callback to notify a payout to the offerer
@@ -95,79 +104,91 @@ public class DelegateNegotiationHandler extends NegotiationHandler {
             // the offerer is requesting us to pay
             if (event instanceof AdPaymentRequestEvent) {
                 // avoid double payments
-                if (paid.getAndSet(true)) {
-                    logger.warning("Received a payment request event after already paid, ignoring: " + event.getId());
-                    return; // we already paid, ignore this event
+                if (paymentRequested.getAndSet(true)) {
+                    logger.warning("Ignoring duplicate payment request: " + event.getId());
+                    return; // The first request owns this negotiation, including its confirmation wait.
                 }
                 logger.fine("Received payment request event: " + event.getId() + " for bidding: " + getBidEvent().getId());
                 AdPaymentRequestEvent paymentRequestEvent = (AdPaymentRequestEvent) event;
-                logger.fine("Initiating payout to " + lnurl);
-                LnUrlInvoiceRequest
-                    .fetch(lnurl)
-                    .then(request -> {
-                        try {
-                            logger.fine(
-                                "Got LnUrl service: " +
-                                request.service() +
-                                ", fetching invoice for payment request: " +
-                                paymentRequestEvent.getId()
-                            );
-                            LnUrlPay payRequest = request.service();
-                            // fetch an invoice
-                            payRequest
-                                .fetchInvoice(getBidEvent().getBidMsats(), "Payment for " + this.getBidEvent().getId(), null)
-                                .then(res -> {
-                                    String invoice = res.getPr();
-                                    InvoiceValidator.validateLnurlInvoice(
-                                        invoice,
-                                        request.metadata(),
-                                        getBidEvent().getBidMsats(),
-                                        invoiceNetwork
-                                    );
-                                    logger.fine(
-                                        "Fetched and validated invoice for payment request: " + paymentRequestEvent.getId()
-                                    );
-                                    AtomicBoolean done = new AtomicBoolean(false); // we make sure to notify only once even if we have many listeners
-                                    for (Listener listener : getListeners()) {
-                                        if (listener instanceof AdvListener) {
-                                            ((AdvListener) listener).onPaymentRequest(
-                                                    this,
-                                                    paymentRequestEvent,
-                                                    invoice,
-                                                    message -> {
-                                                        if (!done.getAndSet(true)) {
-                                                            return notifyPayout(message);
-                                                        }
-                                                        return NGEPlatform
-                                                            .get()
-                                                            .wrapPromise((res2, rej2) -> {
-                                                                res2.accept(null);
-                                                            });
-                                                    }
-                                                );
-                                        }
-                                    }
-                                    return null;
-                                })
-                                .catchException(e -> {
-                                    logger.log(Level.WARNING, "Failed to fetch invoice for payment request", e);
-                                    // we can't get an invoice, so we bail out
-                                    bail(AdBailEvent.Reason.FAILED_PAYMENT);
-                                });
-                        } catch (Exception e) {
-                            throw new RuntimeException("Failed to process LnUrl service: " + e.getMessage(), e);
-                        }
+                paymentGate
+                    .apply(paymentRequestEvent)
+                    .then(ignored -> {
+                        if (isClosed() || !getDeadline().isAfter(Instant.now())) return null;
+                        initiatePayout(paymentRequestEvent);
                         return null;
                     })
-                    .catchException(e -> {
-                        logger.log(Level.WARNING, "Failed to get LnUrl service", e);
-                        // we can't get the lnurlp service, so we bail out
-                        bail(AdBailEvent.Reason.FAILED_PAYMENT);
+                    .catchException(error -> {
+                        logger.log(Level.WARNING, "Could not authorize click payment", error);
+                        bail(AdBailEvent.Reason.ACTION_INCOMPLETE);
                     });
             }
         } catch (Exception e) {
             logger.log(Level.WARNING, "Error processing event", e);
         }
+    }
+
+    protected void initiatePayout(AdPaymentRequestEvent paymentRequestEvent) {
+        logger.fine("Initiating payout to " + lnurl);
+        LnUrlInvoiceRequest
+            .fetch(lnurl)
+            .then(request -> {
+                try {
+                    logger.fine(
+                        "Got LnUrl service: " +
+                        request.service() +
+                        ", fetching invoice for payment request: " +
+                        paymentRequestEvent.getId()
+                    );
+                    LnUrlPay payRequest = request.service();
+                    // fetch an invoice
+                    payRequest
+                        .fetchInvoice(getBidEvent().getBidMsats(), "Payment for " + this.getBidEvent().getId(), null)
+                        .then(res -> {
+                            String invoice = res.getPr();
+                            InvoiceValidator.validateLnurlInvoice(
+                                invoice,
+                                request.metadata(),
+                                getBidEvent().getBidMsats(),
+                                invoiceNetwork
+                            );
+                            logger.fine("Fetched and validated invoice for payment request: " + paymentRequestEvent.getId());
+                            AtomicBoolean done = new AtomicBoolean(false); // we make sure to notify only once even if we have many listeners
+                            for (Listener listener : getListeners()) {
+                                if (listener instanceof AdvListener) {
+                                    ((AdvListener) listener).onPaymentRequest(
+                                            this,
+                                            paymentRequestEvent,
+                                            invoice,
+                                            message -> {
+                                                if (!done.getAndSet(true)) {
+                                                    return notifyPayout(message);
+                                                }
+                                                return NGEPlatform
+                                                    .get()
+                                                    .wrapPromise((res2, rej2) -> {
+                                                        res2.accept(null);
+                                                    });
+                                            }
+                                        );
+                                }
+                            }
+                            return null;
+                        })
+                        .catchException(e -> {
+                            logger.log(Level.WARNING, "Failed to fetch invoice for payment request", e);
+                            // we can't get an invoice, so we bail out
+                            bail(AdBailEvent.Reason.FAILED_PAYMENT);
+                        });
+                } catch (Exception e) {
+                    throw new RuntimeException("Failed to process LnUrl service: " + e.getMessage(), e);
+                }
+                return null;
+            })
+            .catchException(e -> {
+                logger.log(Level.WARNING, "Failed to get LnUrl service", e);
+                // we can't get the lnurlp service, so we bail out
+                bail(AdBailEvent.Reason.FAILED_PAYMENT);
+            });
     }
 
     /**
@@ -192,7 +213,7 @@ public class DelegateNegotiationHandler extends NegotiationHandler {
                 // create accept event
                 AdAcceptOfferEvent.AdAcceptOfferBuilder builder = new AdAcceptOfferEvent.AdAcceptOfferBuilder();
                 builder.requestDifficulty(getCounterpartyPenalty());
-                builder.withExpiration(Instant.now().plus(getBidEvent().getHoldTime()));
+                builder.withExpiration(getDeadline());
 
                 return builder.build(getSigner(), offer, getLocalPenalty());
             })
@@ -214,7 +235,7 @@ public class DelegateNegotiationHandler extends NegotiationHandler {
     protected AsyncTask<Void> notifyPayout(String message) {
         AdPayoutEvent.PayoutBuilder builder = new AdPayoutEvent.PayoutBuilder();
 
-        builder.withExpiration(Instant.now().plus(getBidEvent().getHoldTime()));
+        builder.withExpiration(getDeadline());
         builder.withMessage(message);
 
         return builder

@@ -49,6 +49,7 @@ public class AdBidFilter extends NostrFilter {
     public AdBidFilter() {
         super();
         withKind(AdBidEvent.KIND);
+        withTag("k", "click");
     }
 
     /**
@@ -83,7 +84,7 @@ public class AdBidFilter extends NostrFilter {
      * @return
      */
     public AdBidFilter withActionTypes(AdActionType... actionType) {
-        withTag("k", Arrays.asList(actionType).stream().map(AdActionType::toString).toArray(String[]::new));
+        withTag("k", Arrays.asList(actionType).stream().map(AdActionType::getValue).toArray(String[]::new));
         return this;
     }
 

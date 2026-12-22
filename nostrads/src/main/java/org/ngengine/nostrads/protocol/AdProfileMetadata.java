@@ -45,6 +45,22 @@ public final class AdProfileMetadata {
     public static final String DELEGATE = "nip-ad:delegate";
     public static final String ADVERTISER = "nip-ad:advertiser";
     public static final String FEES = "nostrads:fees";
+    public static final String CLICK_CONFIRMATION = "nostrads:click_confirmation";
+
+    public static String confirmationEndpoint(String endpoint) {
+        java.net.URI uri = java.net.URI.create(endpoint);
+        if (
+            !"https".equalsIgnoreCase(uri.getScheme()) ||
+            uri.getHost() == null ||
+            uri.getUserInfo() != null ||
+            uri.getRawQuery() != null ||
+            uri.getRawFragment() != null ||
+            !"/v1/confirm".equals(uri.getPath())
+        ) {
+            throw new IllegalArgumentException("Confirmation URL must be an HTTPS /v1/confirm endpoint");
+        }
+        return endpoint;
+    }
 
     private AdProfileMetadata() {}
 

@@ -35,9 +35,7 @@ package org.ngengine.nostrads.protocol.types;
  * Enum for supported action types
  */
 public enum AdActionType {
-    ACTION("link"),
-    VIEW("view"),
-    ATTENTION("attention");
+    CLICK("click");
 
     private final String value;
 
@@ -51,7 +49,7 @@ public enum AdActionType {
 
     public static AdActionType fromValue(String value) {
         for (AdActionType type : AdActionType.values()) {
-            if (type.value.equalsIgnoreCase(value)) {
+            if (type.value.equals(value)) {
                 return type;
             }
         }

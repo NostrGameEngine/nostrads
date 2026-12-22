@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createCipheriv, createDecipheriv, randomBytes, createHmac, timingSafeEqual} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile, mkdir} from 'node:fs/promises';
 import {secp256k1, schnorr} from '../../nostrads-bindings4js/node_modules/@noble/curves/esm/secp256k1.js';
 import {chacha20} from '../../nostrads-bindings4js/node_modules/@noble/ciphers/esm/chacha.js';
 import {signEvent, verifyEvent} from '../../nostrads-bindings4js/scripts/sync-demo.mjs';
@@ -13,8 +13,8 @@ const clientPubkey = hex(schnorr.getPublicKey(clientKey));
 const connection = `nostr+walletconnect://${walletPubkey}?relay=wss%3A%2F%2Fwallet.example&secret=${hex(clientKey)}`;
 const shared = secp256k1.getSharedSecret(walletKey, '02' + clientPubkey).slice(1);
 const mac = (key, ...values) => createHmac('sha256', key).update(Buffer.concat(values)).digest();
-function keys(nonce) {
-    const conversation = mac(Buffer.from('nip44-v2'), Buffer.from(shared));
+function keys(nonce, material = shared) {
+    const conversation = mac(Buffer.from('nip44-v2'), Buffer.from(material));
     let previous = Buffer.alloc(0);
     const blocks = [];
     for (let n = 1; n <= 3; n++) { previous = mac(conversation, previous, nonce, Buffer.from([n])); blocks.push(previous); }
@@ -33,24 +33,26 @@ function encrypt(text, mode) {
     const ciphertext = Buffer.from(chacha20(streamKey, streamNonce, padded));
     return Buffer.concat([Buffer.from([2]), nonce, ciphertext, mac(hmacKey, nonce, ciphertext)]).toString('base64');
 }
-function decrypt(content, mode) {
+function decrypt(content, mode, material = shared) {
     if (mode === 'nip04') {
-        const [ciphertext, iv] = content.split('?iv='), cipher = createDecipheriv('aes-256-cbc', shared, Buffer.from(iv, 'base64'));
+        const [ciphertext, iv] = content.split('?iv='), cipher = createDecipheriv('aes-256-cbc', material, Buffer.from(iv, 'base64'));
         return Buffer.concat([cipher.update(Buffer.from(ciphertext, 'base64')), cipher.final()]).toString();
     }
     const bytes = Buffer.from(content, 'base64'), nonce = bytes.subarray(1, 33), ciphertext = bytes.subarray(33, -32);
-    const [streamKey, streamNonce, hmacKey] = keys(nonce);
+    const [streamKey, streamNonce, hmacKey] = keys(nonce, material);
     assert(timingSafeEqual(bytes.subarray(-32), mac(hmacKey, nonce, ciphertext)));
     const padded = Buffer.from(chacha20(streamKey, streamNonce, ciphertext));
     return padded.subarray(2, 2 + padded.readUInt16BE()).toString();
 }
+const config = JSON.parse(await readFile(new URL('../src/console/config.json', import.meta.url)));
 const runtime = await browserRuntime();
 let mode = 'nip44_v2', supported = true, budget = {total_budget: 100000, used_budget: 12000, renewal_period: 'never'};
-const methods = [], published = [];
+const methods = [], published = [], campaigns = [];
 const now = Math.floor(Date.now() / 1000);
 const profile = (privateKey, createdAt, tags, content) => signEvent({kind:0, created_at:createdAt, tags, content:JSON.stringify(content)}, privateKey);
 const delegate = profile(walletKey, now, [['t','nip-ad:delegate']], {
-    name:'Public delegate', about:'A public provider', verified:true, 'nostrads:fees':'1000:0.01:10000'
+    name:'Public delegate', about:'A public provider', verified:true, 'nostrads:fees':'1000:0.01:10000',
+    'nostrads:click_confirmation': {version:1,url:'https://delegate.example/v1/confirm'}
 });
 const older = profile(walletKey, now - 10, [['t','nip-ad:delegate']], {name:'Outdated delegate'});
 const unmarked = profile(advertiserKey, now, [['t','nip-ad:advertiser']], {name:'Advertiser'});
@@ -91,6 +93,7 @@ try {
             else if (type === 'EVENT') {
                 assert(verifyEvent(value));
                 published.push(value.kind);
+                if (value.kind === 30100 && !campaigns.some(event => event.id === value.id)) campaigns.push(value);
                 socket.send(JSON.stringify(['OK',value.id,true,'']));
                 if (value.kind !== 23194) return;
                 const request = JSON.parse(decrypt(value.content, mode));
@@ -116,6 +119,7 @@ try {
     assert.deepEqual((await check()).result,{status:'limited',totalMsats:100000,usedMsats:12000,period:'never'});
     mode='nip04'; budget={};
     assert.equal((await check()).result.status,'unlimited');
+    mode='nip44_v2';
     budget={total_budget:0,used_budget:0,renewal_period:'never'};
     assert.equal((await check()).result.status,'limited','zero limit was treated as unlimited');
     budget={total_budget:-1,used_budget:0,renewal_period:'never'};
@@ -181,13 +185,12 @@ try {
     assert.match(await page.locator('#wallet-budget-status').textContent(),/100 sats/);
     assert.equal(await page.locator('#wallet-budget-confirm').isVisible(),false);
     await page.locator('[name="dailyBudget"]').fill('200');
-    await page.waitForFunction(()=>document.querySelector('#wallet-budget-status').dataset.state==='error');
+    await page.waitForFunction(()=>document.querySelector('#wallet-budget-status').dataset.state==='success');
     await page.locator('[name="dailyBudget"]').fill('100');
     budget={total_budget:100000,used_budget:12000,renewal_period:'never'};
     await refresh();
-    await page.waitForFunction(()=>document.querySelector('#wallet-budget-status').dataset.state==='error');
-    assert.match(await page.locator('#wallet-budget-status').textContent(),/88 sats/);
-    assert.equal(await page.locator('#wallet-budget-confirm').isVisible(),false,'a known budget mismatch was bypassable with a checkbox');
+    await page.waitForFunction(()=>document.querySelector('#wallet-budget-status').dataset.state==='success');
+    assert.equal(await page.locator('#wallet-budget-confirm').isVisible(),false,'a lower budget should not require confirmation');
     await page.locator('[name="expire_at"]').fill(new Date(Date.now()+3*86400000).toISOString().slice(0,10));
     budget={total_budget:100000,used_budget:0,renewal_period:'daily',renews_at:Math.floor(Date.now()/1000)+3600};
     await refresh();
@@ -215,16 +218,17 @@ try {
     await page.locator('#payloadText').fill('Test campaign');
     await page.locator('[name="callToAction"]').fill('Open');
     await page.locator('[name="context"]').fill('Independent budget verification');
-    supported=true; budget={total_budget:100000,used_budget:12000,renewal_period:'never'};
+    supported=true; budget={total_budget:120000,used_budget:0,renewal_period:'never'};
     await refresh();
-    await page.waitForFunction(()=>document.querySelector('#wallet-budget-status').dataset.state==='error');
+    await page.waitForFunction(()=>!document.querySelector('#wallet-limit-warning').hidden && document.querySelector('#wallet-budget-warning-detail').textContent.includes('more than'));
     await page.locator('#submit').click();
-    await page.waitForFunction(()=>document.querySelector('#error').textContent.includes('must match the campaign budget'));
+    await page.waitForFunction(()=>document.querySelector('#error').textContent.includes('Confirm that this NWC'));
     budget={total_budget:100000,used_budget:0,renewal_period:'never'};
     await refresh();
     await page.waitForFunction(()=>document.querySelector('#wallet-budget-status').dataset.state==='success');
     budget={};
     await page.locator('#submit').click();
+    await page.waitForFunction(()=>!document.querySelector('#wallet-limit-warning').hidden && document.querySelector('#wallet-budget-warning-detail').textContent.includes('no spending limit'));
     await page.waitForFunction(()=>document.querySelector('#error').textContent.includes('Confirm that this NWC'));
     assert(await page.locator('#wallet-budget-confirm').isVisible(),'fresh pre-publish check did not detect a removed limit');
     config.testmode=true; config.testmode_config.nwc=connection;
@@ -236,6 +240,60 @@ try {
     assert.equal(await page.locator('#wallet-limit-warning').isVisible(),false);
     assert.deepEqual(errors,[]);
     assert(published.every(kind=>kind===23194),'read-only checks published a campaign');
-    console.log('Console discovery and wallet budget tests passed (tagged signed profiles, automatic queries, NIP-04/44, campaign allowance, confirmation fallback).');
+    await page.goto(runtime.base+'/src/console/#new');
+    await page.evaluate(async secret => {
+        const {login}=await import('/src/console/components/session.js');
+        await login('nsec',secret,'',[],()=>{});
+    }, hex(key(1)));
+    await page.locator(`[data-pubkey="${walletPubkey}"] .delegate-select`).click();
+    await page.waitForFunction(()=>!document.querySelector('#click-confirmation').disabled);
+    await page.locator('#click-confirmation').check();
+    await page.locator('[name="delegate"]').fill(hex(key(6)));
+    assert(await page.locator('#click-confirmation').isChecked(),'changing delegate silently disabled confirmation');
+    await page.locator('#click-confirmation').uncheck();
+    assert(await page.locator('#click-confirmation').isDisabled(),'unsupported delegate could enable confirmation');
+    await page.locator('[name="delegate"]').fill(walletPubkey);
+    await page.locator('#click-confirmation').check();
+    await page.locator('[name="description"]').fill('Confirmed website click');
+    await page.locator('[name="link"]').fill('https://advertiser.example/landing?existing=1#section');
+    await page.locator('[name="bid"]').fill('1');
+    await page.locator('#maxRoutingFeeMsats').fill('7.5');
+    await page.locator('[name="expire_at"]').fill(new Date(Date.now()+86400000).toISOString().slice(0,10));
+    await page.locator('[name="mimeType"]').selectOption('text/plain');
+    await page.locator('#payloadText').fill('Click campaign');
+    await page.locator('[name="callToAction"]').fill('Open');
+    await page.locator('[name="context"]').fill('Website confirmation test');
+    await page.locator('#submit').click();
+    await page.locator('#confirmation-setup[open]').waitFor();
+    assert.equal(campaigns.length,1);
+    const campaign=campaigns[0];
+    assert(verifyEvent(campaign));
+    assert.equal(campaign.tags.find(tag=>tag[0]==='k')[1],'click');
+    const content=JSON.parse(campaign.content);
+    assert.equal(content.max_routing_fee_msats,7500);
+    assert.equal(content.click_confirmation,true);
+    assert.equal(content.link,'https://advertiser.example/landing?existing=1&nostrads_offer=$OFFER_ID#section');
+    const secret=await page.locator('#confirmation-secret').inputValue();
+    assert.match(secret,/^[0-9a-f]{64}$/);
+    const campaignShared=secp256k1.getSharedSecret(walletKey,'02'+campaign.pubkey).slice(1);
+    const payload=JSON.parse(decrypt(campaign.tags.find(tag=>tag[0]==='D')[2],'nip44_v2',campaignShared));
+    assert.equal(payload.confirmationSecret,secret);
+    assert(!JSON.stringify(campaign).includes(secret),'confirmation secret was published in plaintext');
+    for (const language of ['php','python','node']) {
+        await page.locator('#confirmation-language').selectOption(language);
+        assert((await page.locator('#confirmation-code').textContent()).includes(campaign.id));
+    }
+    await mkdir(new URL('../build/qa/click-confirmation/',import.meta.url),{recursive:true});
+    await page.screenshot({path:new URL('../build/qa/click-confirmation/console-setup.png',import.meta.url).pathname,fullPage:true});
+    await page.evaluate(event=>{
+        location.hash='edit?'+new URLSearchParams({see:encodeURIComponent(JSON.stringify(event)),isLive:'true'});
+    },campaign);
+    await page.locator('#confirmation-setup').waitFor();
+    await page.locator('#confirmation-setup summary').click();
+    await page.locator('#load-confirmation-setup').click();
+    await page.waitForFunction(()=>/^[0-9a-f]{64}$/.test(document.querySelector('#confirmation-secret').value));
+    assert.equal(await page.locator('#confirmation-secret').inputValue(),secret,'campaign owner could not recover setup code');
+    assert.deepEqual(errors,[]);
+    console.log('Console discovery and wallet budget tests passed (tagged signed profiles, automatic queries, NIP-04/44, campaign allowance, signed click campaigns, encrypted secrets, setup recovery).');
     await context.close();
 } finally {await runtime.close();}

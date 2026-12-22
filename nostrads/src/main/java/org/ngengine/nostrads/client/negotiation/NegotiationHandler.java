@@ -35,6 +35,7 @@ import jakarta.annotation.Nonnull;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.ngengine.nostr4j.NostrPool;
@@ -74,6 +75,17 @@ public abstract class NegotiationHandler {
     private final NostrSigner signer;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Instant createAt = Instant.now();
+    private Instant deadline;
+
+    public Instant getDeadline() {
+        Instant end = deadline != null ? deadline : createAt.plus(bid.getHoldTime());
+        Instant expiration = bid.getExpiration();
+        return Instant.ofEpochSecond((expiration != null && expiration.isBefore(end) ? expiration : end).getEpochSecond());
+    }
+
+    public void setDeadline(Instant deadline) {
+        this.deadline = java.util.Objects.requireNonNull(deadline);
+    }
 
     private AdOfferEvent offer; // the offer we are negotiating on
     private int counterpartyPenalty = 0;
@@ -91,7 +103,7 @@ public abstract class NegotiationHandler {
     }
 
     private volatile boolean completed = false;
-    private volatile boolean accepted = false;
+    private final AtomicBoolean accepted = new AtomicBoolean();
 
     /**
      * Returns the list of listeners registered to this negotiation handler.
@@ -102,11 +114,15 @@ public abstract class NegotiationHandler {
     }
 
     public void markAccepted() {
-        this.accepted = true;
+        this.accepted.set(true);
+    }
+
+    public boolean tryMarkAccepted() {
+        return accepted.compareAndSet(false, true);
     }
 
     public boolean isAccepted() {
-        return accepted;
+        return accepted.get();
     }
 
     /**
