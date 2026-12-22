@@ -12,11 +12,22 @@ function websiteConfirmationPath(bidId) {
     return '/nostrads/confirm/' + bidId;
 }
 
-export function browserConfirmationSnippet(bidId = null) {
+function secretName(bidId) {
+    return 'NOSTRADS_CONFIRMATION_SECRET_' + bidId.slice(0, 24).toUpperCase();
+}
+
+function creativeMarker(landingPage) {
+    const value = new URL(landingPage).searchParams.get('nostrads_creative');
+    return /^[0-9a-f]{32}$/.test(value) ? value : null;
+}
+
+export function browserConfirmationSnippet(bidId = null, landingPage = null) {
+    const marker = landingPage && creativeMarker(landingPage);
     const path = bidId === null ? '/nostrads/confirm/BID_ID' : websiteConfirmationPath(bidId);
     return `<script>
 (() => {
-    const offers = new URLSearchParams(location.search).getAll('nostrads_offer');
+    const query = new URLSearchParams(location.search);
+    ${marker ? `if (query.getAll('nostrads_creative').join() !== '${marker}') return;\n    ` : ''}const offers = query.getAll('nostrads_offer');
     if (offers.length !== 1 || !/^[0-9a-f]{64}$/.test(offers[0])) return;
 
     fetch(new URL('${path}', location.origin), {
@@ -38,6 +49,9 @@ export function confirmationSnippet(language, endpoint, bidId, landingPage, mode
         'nostrads:click_confirmation': {url: endpoint}
     })) throw new Error('Invalid campaign setup');
     const landing = new URL(landingPage);
+    const marker = creativeMarker(landingPage);
+    const variable = secretName(bidId);
+    const suffix = bidId.slice(0, 24);
     const origin = JSON.stringify(landing.origin);
     const fromBrowser = mode === 'browser';
     const phpQuote = value => "'" + value.replaceAll('\\', '\\\\').replaceAll("'", "\\'") + "'";
@@ -62,14 +76,14 @@ if (!is_string($offer) || !preg_match('/^[0-9a-f]{64}$/D', $offer)) {
     exit;
 }
 ` : `// Run on your landing page after accepting the request. Requires PHP cURL.
-$offer = $_GET['nostrads_offer'] ?? '';
+${marker ? `if (($_GET['nostrads_creative'] ?? '') !== '${marker}') return;\n` : ''}$offer = $_GET['nostrads_offer'] ?? '';
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET' || !is_string($offer) || !preg_match('/^[0-9a-f]{64}$/D', $offer)) return;
 `;
     if (language === 'php') return `<?php
-${phpInput}function confirmNostrAdsClick($offer) {
-    $secret = getenv('NOSTRADS_CONFIRMATION_SECRET');
+${phpInput}function confirmNostrAdsClick_${suffix}($offer) {
+    $secret = getenv('${variable}');
     if (!is_string($secret) || !preg_match('/^[0-9a-f]{64}$/D', $secret)) {
-        throw new RuntimeException('Set NOSTRADS_CONFIRMATION_SECRET on the server');
+        throw new RuntimeException('Set ${variable} on the server');
     }
     for ($attempt = 0; $attempt < 3; $attempt++) {
         $timestamp = time();
@@ -89,11 +103,11 @@ ${phpInput}function confirmNostrAdsClick($offer) {
     }
     return false;
 }
-${fromBrowser ? 'http_response_code(confirmNostrAdsClick($offer) ? 204 : 502);' : 'confirmNostrAdsClick($offer);'}
+${fromBrowser ? `http_response_code(confirmNostrAdsClick_${suffix}($offer) ? 204 : 502);` : `confirmNostrAdsClick_${suffix}($offer);`}
 ?>`;
 
     const pythonHandler = fromBrowser ? `@app.post('${websitePath}')
-def nostrads_click_endpoint():
+def nostrads_click_endpoint_${suffix}():
     if request.headers.get('Origin') != ${origin}:
         return '', 403
     if not request.is_json:
@@ -108,12 +122,12 @@ def nostrads_click_endpoint():
     offer = body.get('offer_id') if isinstance(body, dict) else None
     if not isinstance(offer, str) or not re.fullmatch(r'[0-9a-f]{64}', offer):
         return '', 400
-    return '', 204 if confirm_nostrads_click(offer) else 502
+    return '', 204 if confirm_nostrads_click_${suffix}(offer) else 502
 ` : `@app.after_request
-def nostrads_landing_response(response):
-    offer = request.args.get('nostrads_offer', '')
+def nostrads_landing_response_${suffix}(response):
+    ${marker ? `if request.args.getlist('nostrads_creative') != ['${marker}']:\n        return response\n    ` : ''}offer = request.args.get('nostrads_offer', '')
     if request.method == 'GET' and request.path == ${JSON.stringify(landing.pathname)} and response.status_code < 400 and re.fullmatch(r'[0-9a-f]{64}', offer):
-        confirm_nostrads_click(offer)
+        confirm_nostrads_click_${suffix}(offer)
     return response
 `;
     if (language === 'python') return `# Flask: register after creating app. Install requests.
@@ -121,10 +135,10 @@ import hashlib, hmac, os, re, time
 ${fromBrowser ? 'import json\n' : ''}import requests
 from flask import request
 
-def confirm_nostrads_click(offer):
-    secret = os.environ['NOSTRADS_CONFIRMATION_SECRET']
+def confirm_nostrads_click_${suffix}(offer):
+    secret = os.environ['${variable}']
     if not re.fullmatch(r'[0-9a-f]{64}', secret):
-        raise ValueError('Invalid NOSTRADS_CONFIRMATION_SECRET')
+        raise ValueError('Invalid ${variable}')
     for attempt in range(3):
         timestamp = int(time.time())
         bid = '${bidId}'
@@ -152,17 +166,17 @@ ${pythonHandler}`;
     const offer = req.body?.offer_id;
     if (typeof offer !== 'string' || !/^[0-9a-f]{64}$/.test(offer)) return res.sendStatus(400);
     try {
-        return res.sendStatus(await confirmNostrAdsClick(offer) ? 204 : 502);
+        return res.sendStatus(await confirmNostrAdsClick_${suffix}(offer) ? 204 : 502);
     } catch (error) {
         console.error('NostrAds confirmation unavailable');
         return res.sendStatus(503);
     }
 });` : `// Register before your landing-page route.
 app.use((req, res, next) => {
-    const offer = req.query.nostrads_offer;
+    ${marker ? `if (req.query.nostrads_creative !== '${marker}') return next();\n    ` : ''}const offer = req.query.nostrads_offer;
     if (req.method === 'GET' && req.path === ${JSON.stringify(landing.pathname)} && typeof offer === 'string' && /^[0-9a-f]{64}$/.test(offer)) {
         res.once('finish', () => {
-            if (res.statusCode < 400) confirmNostrAdsClick(offer).then(confirmed => {
+            if (res.statusCode < 400) confirmNostrAdsClick_${suffix}(offer).then(confirmed => {
                 if (!confirmed) console.error('NostrAds confirmation unavailable');
             }).catch(() => console.error('NostrAds confirmation unavailable'));
         });
@@ -170,12 +184,12 @@ app.use((req, res, next) => {
     next();
 });`;
     return `// Express. Requires Node.js 20+.
-const {createHmac} = require('node:crypto');
 ${nodeHandler}
 
-async function confirmNostrAdsClick(offer) {
-    const secret = process.env.NOSTRADS_CONFIRMATION_SECRET;
-    if (!/^[0-9a-f]{64}$/.test(secret || '')) throw new Error('Set NOSTRADS_CONFIRMATION_SECRET on the server');
+async function confirmNostrAdsClick_${suffix}(offer) {
+    const {createHmac} = require('node:crypto');
+    const secret = process.env.${variable};
+    if (!/^[0-9a-f]{64}$/.test(secret || '')) throw new Error('Set ${variable} on the server');
     const bid = '${bidId}';
     for (let attempt = 0; attempt < 3; attempt++) {
         const timestamp = Math.floor(Date.now() / 1000);
@@ -197,24 +211,25 @@ async function confirmNostrAdsClick(offer) {
 }
 
 export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, existingEvent) {
-    const toggle = view.querySelector('#click-confirmation');
-    const status = view.querySelector('#click-confirmation-status');
-    const details = view.querySelector('#confirmation-setup');
-    const secretField = view.querySelector('#confirmation-secret');
-    const language = view.querySelector('#confirmation-language');
-    const code = view.querySelector('#confirmation-code');
-    const setupStatus = view.querySelector('#confirmation-setup-status');
-    const copyCode = view.querySelector('#copy-confirmation-code');
-    const copySecret = view.querySelector('#copy-confirmation-secret');
-    const integration = view.querySelector('#confirmation-integration');
-    const browserSetup = view.querySelector('#confirmation-browser');
-    const browserCode = view.querySelector('#confirmation-browser-code');
-    const browserCopy = view.querySelector('#copy-confirmation-browser');
-    const browserNote = view.querySelector('#confirmation-browser-note');
-    const serverSetup = view.querySelector('#confirmation-server');
+    const toggle = view.querySelector('[data-field="click-confirmation"]');
+    const status = view.querySelector('[data-field="click-confirmation-status"]');
+    const details = view.querySelector('[data-field="confirmation-setup"]');
+    const secretField = view.querySelector('[data-field="confirmation-secret"]');
+    const secretLabel = view.querySelector('[data-field="confirmation-secret-label"]');
+    const language = view.querySelector('[data-field="confirmation-language"]');
+    const code = view.querySelector('[data-field="confirmation-code"]');
+    const setupStatus = view.querySelector('[data-field="confirmation-setup-status"]');
+    const copyCode = view.querySelector('[data-field="copy-confirmation-code"]');
+    const copySecret = view.querySelector('[data-field="copy-confirmation-secret"]');
+    const integration = view.querySelector('[data-field="confirmation-integration"]');
+    const browserSetup = view.querySelector('[data-field="confirmation-browser"]');
+    const browserCode = view.querySelector('[data-field="confirmation-browser-code"]');
+    const browserCopy = view.querySelector('[data-field="copy-confirmation-browser"]');
+    const browserNote = view.querySelector('[data-field="confirmation-browser-note"]');
+    const serverSetup = view.querySelector('[data-field="confirmation-server"]');
     let secret;
     let pendingSecret;
-    const readonly = Boolean(view.querySelector('#submit')?.hidden || view.querySelector('#submit')?.style.display === 'none');
+    const readonly = Boolean(existingEvent);
     let published = readonly ? existingEvent : null;
     let publishingEndpoint;
     let setupEndpoint;
@@ -225,7 +240,9 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
         const fromBrowser = integration.value === 'browser';
         const live = Boolean(published && JSON.parse(published.content).click_confirmation);
         browserSetup.hidden = !fromBrowser;
-        browserCode.textContent = fromBrowser ? browserConfirmationSnippet(live ? published.id : null) : '';
+        const link = live ? JSON.parse(published.content).link : null;
+        browserCode.textContent = fromBrowser ? browserConfirmationSnippet(live ? published.id : null, link) : '';
+        secretLabel.textContent = live ? secretName(published.id) : '';
         browserCopy.disabled = !live;
         browserNote.textContent = live
             ? 'Paste this script on your landing page and install the matching endpoint below.'
@@ -233,7 +250,7 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
         serverSetup.hidden = !live;
         const ready = Boolean(secret && endpoint && live);
         code.textContent = ready
-            ? confirmationSnippet(language.value, endpoint, published.id, JSON.parse(published.content).link, integration.value)
+            ? confirmationSnippet(language.value, endpoint, published.id, link, integration.value)
             : '';
         secretField.value = ready ? secret : '';
         copySecret.disabled = !ready;
@@ -242,16 +259,19 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
     function update() {
         const profile = delegates.getSelectedProfile();
         const endpoint = confirmationEndpoint(profile);
-        toggle.disabled = readonly || (!endpoint && !toggle.checked);
+        toggle.disabled = readonly || Boolean(published) || (!endpoint && !toggle.checked);
         status.dataset.state = endpoint ? 'available' : 'unavailable';
         if (endpoint) {
             status.textContent = 'Pay for a click after your website confirms the visit. Server setup is required.';
+        } else if (delegates.isChecking()) {
+            status.dataset.state = 'loading';
+            status.textContent = 'Checking the delegate’s website confirmation settings…';
         } else if (toggle.checked && !readonly) {
             status.textContent = 'Choose a delegate with website confirmation or clear this checkbox before publishing.';
         } else if (profile) {
             status.textContent = 'Website confirmation is unavailable with this delegate. Select a delegate that offers it.';
         } else {
-            status.textContent = 'Website confirmation becomes available when the selected delegate advertises support.';
+            status.textContent = 'Could not verify website confirmation. Check the delegate key or refresh its profile.';
         }
         const wasHidden = details.hidden;
         details.hidden = !(toggle.checked || (published && JSON.parse(published.content).click_confirmation));
@@ -271,7 +291,7 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
     language.disabled = false;
     language.addEventListener('change', renderCode);
     integration.addEventListener('change', renderCode);
-    view.querySelector('#load-confirmation-setup').addEventListener('click', async () => {
+    view.querySelector('[data-field="load-confirmation-setup"]').addEventListener('click', async () => {
         const target = published;
         try {
             if (!published) throw new Error('Publish the creative first.');
@@ -311,12 +331,18 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
             setupStatus.textContent = 'Select the script and copy it manually.';
         }
     });
+    function validate() {
+        if (!toggle.checked) return null;
+        const endpoint = confirmationEndpoint(delegates.getSelectedProfile());
+        if (!endpoint) throw new Error('Choose a delegate that supports website click confirmation, or turn it off.');
+        return endpoint;
+    }
     update();
     return {
+        validate,
         beforePublish() {
             if (!toggle.checked) { pendingSecret = null; return null; }
-            publishingEndpoint = confirmationEndpoint(delegates.getSelectedProfile());
-            if (!publishingEndpoint) throw new Error('Choose a delegate that supports website click confirmation, or turn it off.');
+            publishingEndpoint = validate();
             pendingSecret = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, '0')).join('');
             return pendingSecret;
         },
@@ -330,7 +356,7 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
             details.open = true;
             renderCode();
             setupStatus.textContent = 'Creative published. Complete its website setup below to enable payments.';
-            details.scrollIntoView({behavior: 'smooth', block: 'start'});
+            toggle.disabled = true;
             return true;
         }
     };
