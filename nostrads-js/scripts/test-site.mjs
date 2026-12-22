@@ -43,7 +43,7 @@ export async function testSite(runtime, page) {
     );
     // Keep the real bundled client, its worker bridge and renderer. Substitute only
     // the network worker's replies so CI needs neither a delegate nor a wallet.
-    await page.route('**/nostrads-worker.js', (route) =>
+    await page.route(url => url.pathname.endsWith('/nostrads-worker.js'), (route) =>
         route.fulfill({
             contentType: 'text/javascript',
             body: `

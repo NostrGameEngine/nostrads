@@ -1,4 +1,4 @@
-import {isAppKey} from './website-options.js';
+import {isAppKey} from './website-options.js?v=3';
 
 const token = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
 

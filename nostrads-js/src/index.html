@@ -9,12 +9,12 @@
   <title>NostrAds — Peer-to-peer advertising</title>
   <link rel="icon" type="image/png" href="./imgs/mark.png">
   <link rel="stylesheet" href="./console/vendor/choices/styles/choices.min.css">
-  <link rel="stylesheet" href="./landing.css">
+  <link rel="stylesheet" href="./landing.css?v=3">
   <link rel="stylesheet" href="./nostr-ads.css">
   <script src="./console/vendor/choices/scripts/choices.min.js" defer></script>
-  <script src="./nostrads-client.js" defer></script>
+  <script src="./nostrads-client.js?v=3" defer></script>
   <script src="./landing.js" type="module"></script>
-  <script src="./get-started.js" type="module"></script>
+  <script src="./get-started.js?v=3" type="module"></script>
   <script src="./getting-started-tabs.js" type="module"></script>
 </head>
 <body>
@@ -62,8 +62,11 @@
       <p>Choose a format and enter your app’s public key to receive payments.</p>
       <form id="website-code-form">
         <div class="setup-fields">
-          <div class="setup-key"><label for="website-appkey">Your app’s npub</label><input id="website-appkey" name="appKey" type="text" placeholder="npub1…" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="appkey-help"><p id="appkey-help">Use the Nostr profile that should receive payments. It needs a Lightning address.</p></div>
-
+          <div class="setup-key">
+            <label for="website-appkey">Your app’s npub</label>
+            <input id="website-appkey" name="appKey" type="text" placeholder="npub1…" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="appkey-help">
+            <p id="appkey-help" role="status" aria-live="polite">Use the Nostr profile that should receive payments. It needs a Lightning address.</p>
+          </div>
           <div><label for="website-size">Ad size</label><select id="website-size" name="size"><option value="256x256">Square · 256 × 256</option><option value="250x250">Square · 250 × 250</option><option value="512x256">Landscape · 512 × 256</option><option value="256x512">Portrait · 256 × 512</option><option value="512x128">Wide banner · 512 × 128</option><option value="480x60">Banner · 480 × 60</option><option value="720x90">Large banner · 720 × 90</option><option value="128x512">Tall banner · 128 × 512</option></select></div>
           <div><label for="website-content">Ad content</label><select id="website-content" name="content"><option value="images">Images</option><option value="text">Text</option><option value="mixed">Images and text</option></select></div>
         </div>

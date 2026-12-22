@@ -40,11 +40,16 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.ngengine.lnurl.LnAddress;
+import org.ngengine.lnurl.LnUrl;
 import org.ngengine.nostr4j.NostrFilter;
 import org.ngengine.nostr4j.NostrPool;
 import org.ngengine.nostr4j.event.NostrEvent;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.event.UnsignedNostrEvent;
+import org.ngengine.nostr4j.keypair.NostrPublicKey;
+import org.ngengine.nostr4j.nip01.Nip01;
+import org.ngengine.nostr4j.nip01.Nip01UserMetadata;
 import org.ngengine.nostr4j.signer.NostrSigner;
 import org.ngengine.nostrads.protocol.AdProfileMetadata;
 import org.ngengine.nostrads.security.VerifiedNostrPool;
@@ -122,6 +127,53 @@ public class ConsoleNetwork {
                 release(pool);
             }
         });
+    }
+
+    /**
+     * Read the app profile and parse its payout destination just as the delegate does.
+     * This does not contact the wallet or request an invoice.
+     */
+    @JSExport
+    public void checkPaymentProfile(String[] relays, String appKey, ConsoleDataCallback callback) {
+        context.run(() -> {
+            NostrPool pool = null;
+            try {
+                NostrPublicKey key = appKey.startsWith("npub")
+                    ? NostrPublicKey.fromBech32(appKey)
+                    : NostrPublicKey.fromHex(appKey);
+                pool = newPool();
+                for (String relay : relays) pool.ensureRelay(relay);
+                Nip01UserMetadata profile = Nip01.fetch(pool, key).await();
+                callback.accept(TeaVMJsConverter.toJSObject(paymentProfile(profile, key)), null);
+            } catch (Exception error) {
+                callback.accept(null, "Could not read the app profile");
+            } finally {
+                release(pool);
+            }
+        });
+    }
+
+    private static Map<String, String> paymentProfile(Nip01UserMetadata profile, NostrPublicKey key) {
+        NostrEvent source = profile == null ? null : profile.getSourceEvent();
+        if (!(source instanceof SignedNostrEvent) || !key.equals(((SignedNostrEvent) source).getPubkey())) {
+            return Map.of("status", "unavailable");
+        }
+        if (!hasText(profile.metadata.get("lud06")) && !hasText(profile.metadata.get("lud16"))) {
+            return Map.of("status", "missing");
+        }
+        try {
+            LnUrl destination = profile.getPaymentAddress();
+            if (destination.toURI().getHost() == null) return Map.of("status", "invalid");
+            return destination instanceof LnAddress
+                ? Map.of("status", "address", "address", destination.toString())
+                : Map.of("status", "lnurl");
+        } catch (Exception error) {
+            return Map.of("status", "invalid");
+        }
+    }
+
+    private static boolean hasText(Object value) {
+        return value instanceof String && !((String) value).trim().isEmpty();
     }
 
     @JSExport

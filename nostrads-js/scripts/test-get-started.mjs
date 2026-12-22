@@ -47,23 +47,45 @@ export async function testGetStarted(runtime, page) {
     const generate = page.locator('#generate-code');
     const result = page.locator('#website-code-result');
     const status = page.locator('#setup-status');
+    const help = page.locator('#appkey-help');
+    const waitForProfile = state => page.waitForFunction(value => document.querySelector('#appkey-help').dataset.state === value, state);
     const waitForResult = () => page.waitForFunction(() => document.querySelector('#setup-status').dataset.state);
     await input.fill('nsec1privatekey');
+    await page.clock.fastForward(500);
     await generate.click();
     assert.match(await status.textContent(), /public npub/);
     assert.equal(profileQueries, 0, 'a private key triggered a profile lookup');
     assert.equal(await result.isVisible(), false);
 
+    await input.fill(npub.slice(0, -1));
+    await page.clock.fastForward(500);
+    assert.equal(profileQueries, 0, 'an incomplete key triggered a profile lookup');
     await input.fill(npub);
+    await waitForProfile('warning');
+    assert.match(await help.textContent(), /no Lightning address/);
+    assert.equal(await status.textContent(), '');
+    assert.equal(await result.isVisible(), false);
+    await page.locator('#website-size').selectOption('250x250');
+    assert.match(await help.textContent(), /no Lightning address/, 'changing the ad cleared the payout warning');
+    await page.locator('#website-size').selectOption('256x256');
     await generate.click();
     await waitForResult();
-    assert.match(await status.textContent(), /Add one to its Nostr profile/);
+    assert.match(await help.textContent(), /no Lightning address/);
     assert.equal(await result.isVisible(), false, 'code was generated without a payment address');
 
+    metadata = {lud16: 'not-an-address'};
+    await input.fill(profile.pubkey);
+    await waitForProfile('warning');
+    assert.match(await help.textContent(), /invalid/);
     metadata = {name: 'Website fixture', lud16: 'payouts@example.com'};
+    await input.fill(npub);
+    await waitForProfile('success');
+    assert.match(await help.textContent(), /payouts@example.com/);
+    const checkedQueries = profileQueries;
+    assert.equal(await result.isVisible(), false);
     await generate.click();
     await waitForResult();
-    assert.match(await status.textContent(), /payouts@example.com/);
+    assert.equal(profileQueries, checkedQueries, 'generating code repeated the profile check');
     assert(await result.isVisible());
     assert.match(await page.locator('#website-code').textContent(), new RegExp(npub));
     assert(!((await page.locator('#website-code').textContent()).includes('advertisersWhitelist')));
@@ -225,16 +247,22 @@ export async function testGetStarted(runtime, page) {
 
     metadata = {lud06: bech32.encode('lnurl', bech32.toWords(Buffer.from('https://example.com/lnurl')), 2048)};
     await input.fill(profile.pubkey);
+    await waitForProfile('success');
     await page.locator('#website-content').selectOption('text');
     await generate.click();
     await waitForResult();
-    assert.match(await status.textContent(), /Lightning payment link found/);
+    assert.match(await help.textContent(), /Lightning payment link/);
     assert.match(await page.locator('#website-code').textContent(), /data-content="text"/);
 
     hold = true;
+    await input.clear();
+    assert.equal(await help.getAttribute('data-state'), '');
+    await input.fill(profile.pubkey);
+    await waitForProfile('checking');
+    for (let attempt = 0; !heldReplies.length && attempt < 150; attempt++) await page.waitForTimeout(20);
+    assert(heldReplies.length, 'automatic profile check did not reach the relay');
     await generate.click();
     await page.waitForFunction(() => document.querySelector('#generate-code').disabled);
-    while (!heldReplies.length) await page.waitForTimeout(20);
     await input.fill(npub);
     assert.equal(await result.isVisible(), false);
     hold = false;
@@ -242,7 +270,7 @@ export async function testGetStarted(runtime, page) {
     await generate.click();
     await waitForResult();
     for (const reply of heldReplies) reply();
-    assert.match(await status.textContent(), /updated@example.com/);
+    assert.match(await help.textContent(), /updated@example.com/);
     assert.equal(published.length, 0, 'checking a public profile published an event');
 
     // Paste the exact generated HTML into another origin. The real client and
@@ -252,7 +280,7 @@ export async function testGetStarted(runtime, page) {
     await host.context().grantPermissions(['local-network-access']);
     const errors = [];
     host.on('pageerror', error => errors.push(error.message));
-    await host.route('**/nostrads-worker.js', route => route.fulfill({
+    await host.route(url => url.pathname.endsWith('/nostrads-worker.js'), route => route.fulfill({
         contentType: 'text/javascript',
         body: `self.invocations=[]; self.addEventListener('message', event => {
             const request=JSON.parse(event.data); if(request.type!=='invoke') return;

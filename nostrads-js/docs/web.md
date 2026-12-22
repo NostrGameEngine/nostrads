@@ -2,7 +2,7 @@
 
 ## Generate a placement
 
-1. Open [Website owner](../#get-started) and enter your app’s public key. **Do not enter your private key.** The app’s Nostr profile needs a Lightning address or LNURL.
+1. Open [Website owner](../#get-started) and enter your app’s public key. **Do not enter your private key.** The generator automatically checks the app’s Nostr profile for a Lightning address or LNURL. If it’s missing, publish an updated profile and select **Generate code for my website** to check again.
 2. Choose the ad size and content type. You can select multiple languages and categories. Leave both fields empty to consider all ads.
 3. If you want to filter ads by [moderator labels](moderation.html), open **Content moderation**.
 4. Select **Generate code for my website** and paste the block into your page where you want the ad to appear.

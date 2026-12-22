@@ -1,9 +1,11 @@
-import {adSizes, adContent, isAdCategory, isAdLanguage, isAppKey, websiteOptions} from './website-options.js';
+import {adSizes, adContent, isAdCategory, isAdLanguage, isAppKey, websiteOptions} from './website-options.js?v=3';
 
 import {placementModeration} from './placement-moderation.js';
 
 const form = document.querySelector('#website-code-form');
 const keyInput = document.querySelector('#website-appkey');
+const keyHelp = document.querySelector('#appkey-help');
+const keyHint = keyHelp.textContent;
 const languageInput = document.querySelector('#website-language');
 const categoryInput = document.querySelector('#website-category');
 const categoryMode = document.querySelector('#category-mode');
@@ -16,8 +18,80 @@ const copyButton = document.querySelector('#copy-website-code');
 const preview = document.querySelector('#website-preview');
 const readModeration = placementModeration(moderatorInput);
 let generation = 0;
-let activeClient;
 let previewTimer;
+let profileTimer;
+let currentLookup;
+
+function showProfile(state, message) {
+    keyHelp.dataset.state = state;
+    keyHelp.textContent = message;
+}
+
+function clearProfile() {
+    clearTimeout(profileTimer);
+    currentLookup?.network?.close();
+    currentLookup = null;
+    showProfile('', keyHint);
+}
+
+async function readProfile(lookup) {
+    const [{default: ads}, options] = await Promise.all([import('./console/nostr-ads.js?v=3'), websiteOptions()]);
+    if (lookup !== currentLookup) return;
+    lookup.network = ads.newConsoleNetwork();
+    return lookup.network.checkPaymentProfile(options.relays, lookup.key);
+}
+
+async function checkProfile(lookup) {
+    showProfile('checking', 'Checking this profile for a Lightning address…');
+    let timer;
+    try {
+        const profile = await Promise.race([
+            readProfile(lookup),
+            new Promise(resolve => { timer = setTimeout(() => resolve({status: 'unavailable'}), 25000); })
+        ]);
+        if (lookup !== currentLookup) return false;
+        if (profile.status === 'address' || profile.status === 'lnurl') {
+            showProfile('success', profile.status === 'address'
+                ? `Payments go to ${profile.address}.`
+                : 'This profile has a Lightning payment link (LNURL).');
+            lookup.expires = Date.now() + 30000;
+            return true;
+        }
+        if (profile.status === 'missing') {
+            showProfile('warning', 'This profile has no Lightning address. Add one to the app’s Nostr profile and publish the update to receive payments.');
+        } else if (profile.status === 'invalid') {
+            showProfile('warning', 'The Lightning address or LNURL on this Nostr profile is invalid. Update the profile before generating code.');
+        } else {
+            showProfile('warning', 'Couldn’t find this profile on the relays. Check the public key or try again.');
+        }
+    } catch {
+        if (lookup === currentLookup) showProfile('warning', 'Couldn’t check the Lightning address. Try again in a moment.');
+    } finally {
+        clearTimeout(timer);
+        lookup.network?.close();
+        lookup.network = null;
+        if (lookup === currentLookup && !lookup.expires) currentLookup = null;
+    }
+    return false;
+}
+
+function paymentReady(key) {
+    clearTimeout(profileTimer);
+    // Share an in-flight lookup with Generate. Only reuse successful checks briefly.
+    if (currentLookup?.key === key && (!currentLookup.expires || currentLookup.expires > Date.now())) {
+        return currentLookup.result;
+    }
+    clearProfile();
+    const lookup = currentLookup = {key};
+    lookup.result = checkProfile(lookup);
+    return lookup.result;
+}
+
+keyInput.addEventListener('input', () => {
+    clearProfile();
+    const key = keyInput.value.trim().toLowerCase();
+    if (isAppKey(key)) profileTimer = setTimeout(() => paymentReady(key), 350);
+});
 
 async function loadChoices(select, file, labelId, placeholder, format) {
     try {
@@ -58,8 +132,6 @@ languageInput.addEventListener('change', reset);
 function reset() {
     generation++;
     clearInterval(previewTimer);
-    activeClient?.close();
-    activeClient = null;
     result.hidden = true;
     code.textContent = '';
     preview.replaceChildren();
@@ -120,7 +192,7 @@ function watchPreview(frame, attempt, moderated) {
 }
 
 async function embedIntegrity() {
-    const response = await fetch(new URL('./embed-integrity.json', import.meta.url), {cache: 'no-cache'});
+    const response = await fetch(new URL('./embed-integrity.json?v=3', import.meta.url), {cache: 'no-cache'});
     if (!response.ok) throw new Error('Embed integrity unavailable');
     const {file, integrity} = await response.json();
     if (!/^embed\.v[1-9][0-9]*\.js$/.test(file) || !/^sha384-[A-Za-z0-9+/]{64}$/.test(integrity)) {
@@ -149,6 +221,7 @@ form.addEventListener('input', event => {
     if (!event.target.classList.contains('choices__input')) reset();
 });
 window.addEventListener('pagehide', reset);
+window.addEventListener('pagehide', clearProfile);
 
 form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -169,11 +242,8 @@ form.addEventListener('submit', async event => {
     const requireCategory = categories.length > 0 && form.elements.categoryMode.value === 'only';
     if (!adSizes.includes(size) || !Object.hasOwn(adContent, content)) return;
     const attempt = generation;
-    let client;
-    let timer;
     generateButton.disabled = true;
     generateButton.textContent = 'Checking your profile…';
-    status.textContent = 'Looking for your app’s Lightning address…';
     try {
         let moderation;
         try { moderation = readModeration(); }
@@ -185,37 +255,23 @@ form.addEventListener('submit', async event => {
             return;
         }
         if (attempt !== generation) return;
-        const [metadata, {file, integrity}] = await Promise.race([
-            Promise.all([(async () => {
-                const [{default: ads}, options] = await Promise.all([
-                    import('./console/nostr-ads.js'), websiteOptions()
-                ]);
-                if (attempt !== generation) return null;
-                client = ads.newAdvertiserClient(options.relays, '', []);
-                activeClient = client;
-                return client.getNip01Meta(appKey);
-            })(), embedIntegrity()]),
-            new Promise((_, reject) => {
-                timer = setTimeout(() => reject(new Error('Profile lookup timed out')), 25000);
-            })
-        ]);
+        const ready = await paymentReady(appKey);
         if (attempt !== generation) return;
-        const lightningAddress = typeof metadata?.lud16 === 'string' ? metadata.lud16.trim() : '';
-        const lnurl = typeof metadata?.lud06 === 'string' ? metadata.lud06.trim() : '';
-        if (!lightningAddress && !lnurl) {
+        if (!ready) {
             status.dataset.state = 'error';
-            status.textContent = 'No Lightning address was found for this app. Add one to its Nostr profile, publish the update, then try again.';
+            status.textContent = 'Check the payment details under your app’s public key.';
+            keyInput.focus();
             return;
         }
+        generateButton.textContent = 'Generating code…';
+        const {file, integrity} = await embedIntegrity();
         if (attempt !== generation) return;
         const scriptUrl = new URL(file, import.meta.url).href;
         const id = 'nostrads-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
         const settings = {id, scriptUrl, integrity, appKey, ...moderation, size, content, languages, categories, requireCategory};
         code.textContent = embedCode(settings);
         status.dataset.state = 'success';
-        status.textContent = lightningAddress
-            ? `Lightning address found: ${lightningAddress}. Payments go to this app’s wallet.`
-            : 'Lightning payment link found. Payments go to this app’s wallet.';
+        status.textContent = 'Your code is ready to copy.';
         result.hidden = false;
         const frame = document.createElement('iframe');
         frame.title = 'Website demo preview';
@@ -240,9 +296,6 @@ form.addEventListener('submit', async event => {
         status.dataset.state = 'error';
         status.textContent = 'Could not generate the website code. Check the npub and try again in a moment.';
     } finally {
-        clearTimeout(timer);
-        client?.close();
-        if (activeClient === client) activeClient = null;
         if (attempt === generation) {
             generateButton.disabled = false;
             generateButton.textContent = 'Generate code for my website';

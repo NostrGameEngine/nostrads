@@ -1,4 +1,4 @@
-import {adSizes, adContent, isAdCategory, isAdLanguage, isAppKey, websiteOptions} from './website-options.js';
+import {adSizes, adContent, isAdCategory, isAdLanguage, isAppKey, websiteOptions} from './website-options.js?v=3';
 
 const params = new URLSearchParams(location.search);
 const appKey = params.get('appKey') ?? '';
@@ -31,7 +31,7 @@ try {
         languages,
         category,
         requireCategory,
-        worker: new URL('./nostrads-worker.js', import.meta.url).href
+        worker: new URL('./nostrads-worker.js?v=3', import.meta.url).href
     });
     window.addEventListener('pagehide', () => dispose(), {once: true});
 } catch (_) {
