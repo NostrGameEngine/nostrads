@@ -839,7 +839,9 @@ public class DelegateService extends AbstractAdService {
                     }
                 });
         processing.catchException(ex -> {
-            if (!negotiationListeners.containsKey(bid.getId())) untrackCancellationTargets(bid);
+            if (!negotiationListeners.containsKey(bid.getId()) && !pendingBids.containsKey(bid.getId())) {
+                untrackCancellationTargets(bid);
+            }
         });
         return processing;
     }
@@ -1061,7 +1063,7 @@ public class DelegateService extends AbstractAdService {
         }
     }
 
-    public synchronized AsyncTask<Void> handleBid(AdBidEvent bidEvent) {
+    private synchronized void reserveBid(AdBidEvent bidEvent) {
         if (isClosed()) throw new IllegalStateException("Delegate service is closed");
         cleanupExpiredBids();
         if (!hasTrackingCapacity(bidEvent)) {
@@ -1073,70 +1075,67 @@ public class DelegateService extends AbstractAdService {
         ) {
             throw new IllegalStateException("Bid already being handled: " + bidEvent.getId());
         }
+    }
 
+    public AsyncTask<Void> handleBid(AdBidEvent bidEvent) {
+        reserveBid(bidEvent);
         logger.info("Handling bid: " + bidEvent.getId());
         AsyncTask<Void> handling = bidEvent
             .getDecryptedDelegatePayload(getSigner())
-            .then(payload -> {
-                SecureNWCWallet wallet = null;
-                boolean transferred = false;
+            .compose(payload -> {
+                SecureNWCWallet wallet;
+                if (isClosed()) throw new IllegalStateException("Delegate service is closed");
+                if (bidEvent.requiresClickConfirmation()) {
+                    if (!clickConfirmationEnabled) throw new IllegalArgumentException("Click confirmation is not supported");
+                    String secret = NGEUtils.safeString(payload.get("confirmationSecret"));
+                    if (!secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Missing confirmation secret");
+                } else if (payload.containsKey("confirmationSecret")) {
+                    throw new IllegalArgumentException("Confirmation secret requires public click confirmation setting");
+                }
+                String nwc = NGEUtils.safeString(Objects.requireNonNull(payload.get("nwc")));
                 try {
-                    if (isClosed()) throw new IllegalStateException("Delegate service is closed");
-                    if (bidEvent.requiresClickConfirmation()) {
-                        if (!clickConfirmationEnabled) throw new IllegalArgumentException(
-                            "Click confirmation is not supported"
-                        );
-                        String secret = NGEUtils.safeString(payload.get("confirmationSecret"));
-                        if (!secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Missing confirmation secret");
-                    } else if (payload.containsKey("confirmationSecret")) {
-                        throw new IllegalArgumentException("Confirmation secret requires public click confirmation setting");
-                    }
-                    String nwc = NGEUtils.safeString(Objects.requireNonNull(payload.get("nwc")));
-                    try {
-                        NWCUri walletUri = new NWCUri(nwc);
-                        walletUri.getSigner();
-                        wallet = new SecureNWCWallet(walletUri);
-                    } catch (Exception invalidUri) {
-                        throw new IllegalArgumentException("Invalid NWC connection");
-                    }
-                    Listener listener = new Listener(wallet, tracker);
-                    synchronized (DelegateService.this) {
-                        cleanupExpiredBids();
-                        if (isClosed()) {
-                            throw new IllegalStateException("Delegate service closed while bid was being initialized");
-                        }
-                        if (isCancelled(bidEvent)) {
-                            throw new IllegalStateException("Bid was cancelled while being initialized");
-                        }
-                        if (!isCurrentRevision(bidEvent)) {
-                            throw new IllegalStateException("Bid was superseded while being initialized");
-                        }
-                        BoundBid previous = negotiationListeners.putIfAbsent(
-                            bidEvent.getId(),
-                            new BoundBid(bidEvent, listener)
-                        );
-                        if (previous != null) {
-                            throw new IllegalStateException("Bid already being handled: " + bidEvent.getId());
-                        }
-                        try {
-                            rememberAcceptedBid(bidEvent);
-                        } catch (Exception persistenceError) {
-                            negotiationListeners.remove(bidEvent.getId());
-                            throw persistenceError;
-                        }
-                        transferred = true;
-                    }
-                    pendingBids.remove(bidEvent.getId());
-                    return null;
-                } catch (Exception e) {
-                    pendingBids.remove(bidEvent.getId());
-                    throw new RuntimeException("Failed to handle bid: " + bidEvent, e);
-                } finally {
-                    if (wallet != null && !transferred) wallet.close();
+                    NWCUri walletUri = new NWCUri(nwc);
+                    walletUri.getSigner();
+                    wallet = new SecureNWCWallet(walletUri);
+                } catch (Exception invalidUri) {
+                    throw new IllegalArgumentException("Invalid NWC connection");
+                }
+                BoundBid bound = new BoundBid(bidEvent, new Listener(wallet, tracker));
+                try {
+                    return recordBid(bound).catchException(error -> bound.close());
+                } catch (Exception error) {
+                    bound.close();
+                    throw error;
                 }
             });
-        handling.catchException(ex -> pendingBids.remove(bidEvent.getId()));
+        handling.catchException(error -> pendingBids.remove(bidEvent.getId()));
         return handling;
+    }
+
+    private void checkPendingBid(AdBidEvent bid) {
+        if (isClosed()) throw new IllegalStateException("Delegate service is closed");
+        if (isCancelled(bid) || bid.isExpired()) {
+            forgetAcceptedBid(bid.getId());
+            throw new IllegalStateException("Bid was cancelled or expired while being initialized");
+        }
+        if (!isCurrentRevision(bid)) throw new IllegalStateException("Bid was superseded while being initialized");
+    }
+
+    private synchronized AsyncTask<Void> recordBid(BoundBid bound) {
+        AdBidEvent bid = bound.bidEvent();
+        cleanupExpiredBids();
+        checkPendingBid(bid);
+        // Keep the reservation until the snapshot is durable. A newer revision or a
+        // cancellation can arrive while VStore is writing it.
+        return rememberAcceptedBid(bid)
+            .then(ignored -> {
+                synchronized (DelegateService.this) {
+                    checkPendingBid(bid);
+                    negotiationListeners.put(bid.getId(), bound);
+                    pendingBids.remove(bid.getId());
+                }
+                return null;
+            });
     }
 
     @Override
@@ -1239,13 +1238,13 @@ public class DelegateService extends AbstractAdService {
         }
     }
 
-    private synchronized void rememberAcceptedBid(SignedNostrEvent bid) throws Exception {
+    private AsyncTask<Void> rememberAcceptedBid(SignedNostrEvent bid) {
         String coordinates = bidCoordinate(bid);
         persistedBids
             .entrySet()
             .removeIf(entry -> !entry.getKey().equals(bid.getId()) && bidCoordinate(entry.getValue()).equals(coordinates));
         persistedBids.put(bid.getId(), bid);
-        persistAcceptedBids();
+        return persistAcceptedBids();
     }
 
     private String bidCoordinate(SignedNostrEvent bid) {
@@ -1284,13 +1283,7 @@ public class DelegateService extends AbstractAdService {
         // could incorrectly resurrect the older replaceable event.
         if (persistedBids.remove(current.getId()) != null) {
             persistedBids.put(candidate.getId(), candidate);
-            try {
-                persistAcceptedBids();
-            } catch (Exception error) {
-                logger.log(Level.SEVERE, "Unable to persist authoritative bid revision; stopping fail-closed", error);
-                close();
-                throw new IllegalStateException("Unable to persist authoritative bid revision", error);
-            }
+            persistAcceptedBids();
         }
         return true;
     }
@@ -1306,21 +1299,28 @@ public class DelegateService extends AbstractAdService {
     }
 
     private synchronized void forgetAcceptedBid(String bidId) {
-        if (persistedBids.remove(bidId) == null) return;
-        try {
-            persistAcceptedBids();
-        } catch (Exception error) {
-            logger.log(Level.SEVERE, "Unable to persist accepted-bid removal; stopping fail-closed", error);
-            close();
-        }
+        if (persistedBids.remove(bidId) != null) persistAcceptedBids();
     }
 
-    private void persistAcceptedBids() throws Exception {
-        if (bidStateStore == null) return;
-        Map<String, Object> saved = new LinkedHashMap<>();
-        persistedBids.forEach((id, event) -> saved.put(id, event.toMap()));
-        bidStateStore
-            .writeFully("nostrads/accepted-bids", NGEPlatform.get().toJSON(saved).getBytes(StandardCharsets.UTF_8))
-            .await();
+    // Submit snapshots in revision order under the service monitor. Waiting here
+    // can pin every Java 21 carrier thread before the storage queue can run.
+    private AsyncTask<Void> persistAcceptedBids() {
+        if (bidStateStore == null) return AsyncTask.completed(null);
+        AsyncTask<Void> write;
+        try {
+            Map<String, Object> saved = new LinkedHashMap<>();
+            persistedBids.forEach((id, event) -> saved.put(id, event.toMap()));
+            write =
+                bidStateStore.writeFully(
+                    "nostrads/accepted-bids",
+                    NGEPlatform.get().toJSON(saved).getBytes(StandardCharsets.UTF_8)
+                );
+        } catch (Exception error) {
+            write = AsyncTask.failed(error);
+        }
+        return write.catchException(error -> {
+            logger.log(Level.SEVERE, "Unable to persist campaign state; stopping delegate", error);
+            close();
+        });
     }
 }
