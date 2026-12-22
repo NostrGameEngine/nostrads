@@ -191,7 +191,7 @@ export async function ensureImage({ catalog, event, bytes, key, now, fetchImpl =
 }
 
 function sameCampaign(event, seed, advertiser, now) {
-    return verifyEvent(event) && event.kind === 30100 && event.pubkey === advertiser
+    return verifyEvent(event) && event.kind === 30100 && tag(event, 'k') === 'click' && event.pubkey === advertiser
         && event.created_at <= now && tag(event, 'd') === tag(seed, 'd')
         && Number.isSafeInteger(expiration(event)) && expiration(event) > event.created_at
         && JSON.parse(event.content).context === JSON.parse(seed.content).context;

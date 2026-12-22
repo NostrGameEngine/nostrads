@@ -3,7 +3,7 @@
     "campaign": "explore-the-stars",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -23,7 +23,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -35,7 +35,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -45,15 +45,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Explore the stars\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional space travel. Your next great adventure.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/25e1436dd4f740710f4347de5c8e8f404c33e2674a463e5bac80bcc6ba804302.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:explore-the-stars\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "2e0075ef0b2a08ba427e02c823e295ad179990d54b9913d9fd2f4de2ab8dbe20",
-      "sig": "e59ced9be6b65d7bb1b1b0fd2713e11480fcecd6bfc395baa1a58497e9365ba43d143edb402fccb9178f18fbd65564aeee3b58d98833e4c1f37fb3222758ac6c"
+      "id": "baf49ce2804d819225a88e27564bcda80c3d0d0be051995fa74449ceeb275158",
+      "sig": "344a559b72e505d55c9c07511d0d6c4173dff0a205ecdb0a07bceee9a5fd9b84fd6215ad9fdb4570c4009bef142db93c3d8732691e2148b0d1fea35fb8205365"
     }
   },
   {
     "campaign": "galactic-essence",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -73,7 +73,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -85,7 +85,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -95,15 +95,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Discover the universe\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional interstellar discovery. Explore the universe.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/069d395fe1db59c1365799b27e2d86252ed895459dc11fbee2574a85c3df9b19.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:galactic-essence\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "1d2728163623235a56f90c034bf4d76723a83ab3217f8e6d071221d584fe2d99",
-      "sig": "0b122207e7f4c7e01b249c59b0c2c90b1102ad75151dc45ed010b92ac088d564a27a276945c8063f1c1a74473046dec6272933fc19fa3441b6f3aa29f8bf3122"
+      "id": "30f065331a4597e6a027be649c55b341bc9ac1cb2fd101fa2268f1d5d3f64087",
+      "sig": "47f45a68d2b8107095d72179ec1faaaf9460b07cf02dd738af5f73b3f04eb37e1bb28718065f9e532b28c73f6454120392220d2d55fe3096e6a8a16011fb0ca7"
     }
   },
   {
     "campaign": "skypod",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -123,7 +123,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -135,7 +135,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -145,15 +145,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Find your Skypod\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional capsule homes. Live above it all.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/1e24cc3a2cd424cf385500036cc93b78f92066957f10b1fdfacadf3014485b81.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:skypod\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "dd6125c63639aaac1293c2378eda46769929aa3b4c494e46d64a725a1412c508",
-      "sig": "bf7c312b65cc14ed92e349481b26afe0e3d9c5c1f5feed0552d5e79140d2e2b5b3ce15f23674ad057e14eaa6677b1d0d813d53e3abb0bb78e2216ea99d997dc4"
+      "id": "976ca17e0367ca3e27b579e65e91556cdd1aac456395a2d144faaaf52a4a8c5b",
+      "sig": "c85bee3f84b4c90bd3587b0c5b152d723109d6b3d0dff90bf7780ae89687ac05099e618dc482487ee066d026bade74d39b1c6839f253bd9af2cfb3c33c3dc3d3"
     }
   },
   {
     "campaign": "red-orbit-noodles",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -173,7 +173,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -185,7 +185,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -195,15 +195,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Order from orbit\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional cosmic noodles. Out of this world, ready in minutes.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/1f05bc88bcaa7f882fd7f446812d193326e4328f84a566d3a6799758c1aa6c5e.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:red-orbit-noodles\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "59d506e1391362d0fdad5a8f5eafe5c5b890d34b4ec13b42ab11392b1df583d9",
-      "sig": "e506be7dcca4843872644f6f2462accea142d9ca8d42c3e05b7fc08170a49311d060e494e5c6b5492c85e681f6d12cd05fc36ebbcfebb5652da23a736840fed6"
+      "id": "9a40d06b6f2667848bc38d6107f64dfeea3bb4836217fdd97c1a2b2b1bd4d4a0",
+      "sig": "2f0c100f0cfb8501d976e83423ff6ca632578dd5031992c7a087a317d39609165faa899f04c261bf6795b79722fbf2337e072495a86973013345419929c885d1"
     }
   },
   {
     "campaign": "lunar-coffee",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -223,7 +223,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -235,7 +235,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -245,15 +245,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Take a small sip\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional moon-roasted coffee. One small sip, one giant leap.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/f1d79fb2212ddb5cd20952eeec2177b74012bdaf04c55fc5df3141251afcaf43.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:lunar-coffee\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "a8c0b8121b833f250275418fceefd2b4c88f527204a1f4c19cae1361baf9bbd3",
-      "sig": "addc6339e3f37af4bd78a1b50bc05bd11b6b83c65c28f42164fc2c556581366df517a3189580c90e237a106835a22e904fb0835c0816a23e7a75fc79b3255917"
+      "id": "8760c1cf74c819380332c4927ceebccece13bbd4a1eb440b8500a9c0d8c74f76",
+      "sig": "770d8a03f8ff77030cca46c21c349672b8d4a600e67971329089c5eb23c699711f18e55e390ad71606a783715738f444cd1411020640bde42a275d2a8bddbd97"
     }
   },
   {
     "campaign": "orbital-express",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -273,7 +273,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -285,7 +285,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -295,15 +295,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Book your escape\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional space transit. The weekend starts on Saturn.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/fd83666b689c968e9f26d64001526be9492400fa73c1d37196a237a4ca9ec42b.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:orbital-express\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "801cfd457909465e2b3a970211c93f32735b18b2ec35ef54b51996d4e95703b9",
-      "sig": "7f6eca5e943c5c4acea278e330fc24292cec7442dffb5ccd6edcf52dc73c15d889e673e3e55b65387bd5d56a8de6f420f833f030193829eb5bf0e10f519863f0"
+      "id": "3a4c493b1664ef6a4a53f3b5526234c636d4f38961bb267ded825ae13dc70b5e",
+      "sig": "4d73f2f2f744197bdcdb6b111d871f60b09fe5e6a95aa353595ea610293aaf729d29c06f0b79a94276e2beed00e40607205e6328baa32e0ddcb30720363b04f6"
     }
   },
   {
     "campaign": "astro-radio",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -323,7 +323,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -335,7 +335,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -345,15 +345,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Tune in\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional cosmic radio. Tune into the cosmos.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/cd6980a12b3cf8ba8aee7b7ac4fff0ba780a621811fc0d6a3adf122a1a499f43.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:astro-radio\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "62405db886ce9d05e2ebd182f33d9238c68c52dbbac3773e1b86fd1c505735f2",
-      "sig": "02eb1d95fac924e3a7d5a1218467a82a22083342f8b39dacdb8f230830d3c686ec55b936310f316dc46d244e01539eff90ae5d684d641cbf2abe771282a3e64e"
+      "id": "007a8fa68ae2480ab3cceced054c49e62e7132d0689140c2ffceaf4626547aac",
+      "sig": "f9144697c676924ef524b71071bd292a957602e23beed281980ecd3d12f33038bdad8799ba6e0e9186cc9ac7772bc3c0657561e7f542907efdbb6f8870c27c3b"
     }
   },
   {
     "campaign": "nebula-post",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -373,7 +373,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -385,7 +385,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -395,15 +395,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Send a parcel\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional interplanetary post. Planet to planet.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/da170f31248575d53b64f41ebac291e66d4d42921f0b9a18f68741721ade5a21.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:nebula-post\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "61b15f808fb4e9af108f784b3e096d4a8635a2f572c0d5edb46ab7bbd26cd510",
-      "sig": "4e1ff2a433b37ab762bbae741929570e991e248209f56dbc31026be31075408b1458e7232485e7c24f44c5f3f2338ef88f9e7fce48b46393fbe772404769ef22"
+      "id": "b8ab75de9a727e37b59680dcad071627af57669f7c89d505142d9c65d0bed382",
+      "sig": "adeab5727fba27fb56cbd5044fbb3dd6e2dec3f1f6db4a3929a6f250256d2e169c6ee0f5e84b0e79975e7c52bfecdffba43f052b6d56fb12f27563573e8a3cb3"
     }
   },
   {
     "campaign": "ion-air",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -423,7 +423,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -435,7 +435,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -445,15 +445,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Find a flight\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional orbital flights. Your next stop: orbit.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/7deedba947c92338e626edf67b9b8d1641e691f33519aa64ccc238271cdfdadc.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:ion-air\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "9e828ecca760573c5673bbd16353d01bf472dc0eb8d40c9acfe8fd904cd8343c",
-      "sig": "9451e202e174006655975b520335b8f1af36e4d5725422a8919ef6af2041ded7fe6cc86d9f337b5b722cfc024cc95813dd70a6ff5a2f6b5321e82a8846ccc5a5"
+      "id": "bed380de86206aa6ea9c923e670442c47df02b981f5c6bb003fbd1773124c965",
+      "sig": "4b34e7fbc795895bf396c74a6196e3294382c2cd1c412a5b54b59ddb2b71ba515a9cadb57062224d3cb4cc523fa5554cccd51e41ac65f47ad8801cfa97227807"
     }
   },
   {
     "campaign": "moon-gardens",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -473,7 +473,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -485,7 +485,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -495,15 +495,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"Visit the gardens\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional lunar greenhouses. Grow beyond Earth.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"https://npub14n4df4rdn2xka06u2duwukt7u32uml7m6an80s47a0f6hpp6k6jq0tl2vg.blossom.band/f2c078bcad550284d26fe911fc63bd6d3a996a424492a9b5a1745f067f0a9031.png\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:moon-gardens\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "5750ba0874c6e356631c1a2ead941f5da02a5ca73816c4f4d97b1a558d2a0a80",
-      "sig": "1abe37b7a13c4083749e48668aab19604ab166a66fba94500e2b2a6fe7b292c3d79b91544ccc42df24a79945b524dc378f328257315201c21f6c22a751b1344b"
+      "id": "7896d79cb8b911e542a02b999c04fd71bcf2999fca10a3f4c63520b1d75af026",
+      "sig": "b2637c5754a54d9d8992c6bc0398e34934fa15a3f99e26411c96b4b4d3980efce51f5f047c1c2fb282faffa7ac19bafb876f151ec9e7040932029bcd062968e4"
     }
   },
   {
     "campaign": "lunar-coffee-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -523,7 +523,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -535,7 +535,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -545,15 +545,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Lunar Coffee text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"LUNAR COFFEE\\n\\nMoon-roasted. Fresh every orbit.\\nOne small sip, one giant leap.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:lunar-coffee-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "8d4b575b702693216b878ff27d40b4ae3bf3b1254b45a5225f0abd7d11875e25",
-      "sig": "9519959b5a8eb3b3cd70fc730b97339196865c408e8a8ffb6582dc1731230fec4d3f0daacbb8dd31b82d3c9dcce4ba7efd56f809a708693abe2a2083f98bb472"
+      "id": "f3c288ef9e0e987306ebe8376366a4a1f689869d738adad857ec11c0e160ea05",
+      "sig": "1a4cf95f2d0a0b02db0d9baaf9eb6098dc50bef6afb45b0299a1e3dffc15c91decb60eec7d710d24d30278f5470ea0784bfc2f36dce60a7a74283a823de3dc61"
     }
   },
   {
     "campaign": "galactic-essence-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -573,7 +573,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -585,7 +585,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -595,15 +595,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Galactic Essence text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"GALACTIC ESSENCE\\n\\nYour next discovery is out there.\\nExplore a universe of possibilities.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:galactic-essence-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "11586a321226130cf9ca76f0a762d4bb08b21f23f55d25ca7a76d866a86021e6",
-      "sig": "980986008b6f4d5ead118f07fb7c0f615bd0c5d307d0c2ab6bc2ee7290e8583378a1c26ad2c1b102c2739e7e26ad57af21867835288fa24b895d829e281e1f92"
+      "id": "467ab56a05bd96d4ae8c300a6c5ebce7432938d663c457dec83e058e9f6ee150",
+      "sig": "2d2cce2438932d1ed4444b3f600b4fafb41ce85f231cd05022321345920f575a2218a2785cc65ce7be742c29a7ff1065fdbe0c1aeae7d055ae7aa8882611f3a1"
     }
   },
   {
     "campaign": "orbital-express-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -623,7 +623,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -635,7 +635,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -645,15 +645,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Orbital Express text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"ORBITAL EXPRESS\\n\\nThe weekend starts on Saturn.\\nTake the scenic route through the stars.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:orbital-express-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "63bf6b0eb217da1edba54f77d2c56c63ef40591c8c1d73fa3f033c3a59bb7d53",
-      "sig": "e38dd34d5898608681013e5a5f58ffb3724a736d8ff3b7fc8bd9bba18deb814edcd25733b8b253c41d6cbdda1d7b163682cc509a9e5f10ee35b08318e6a92996"
+      "id": "958730e6eb3cbbd22b3c6a222c506789560668a144a09cc70d3cabf10cbe46ed",
+      "sig": "4e2ab2f8ce02385826962cb3c556987c3bf89dabcba57412c0beaf7acaf9b3d5ac334796deced640bda2fea8d55fc78d8484bee8c27e83034a43cfba453057e4"
     }
   },
   {
     "campaign": "skypod-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -673,7 +673,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -685,7 +685,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -695,15 +695,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Skypod text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"SKYPOD\\n\\nLive above it all.\\n\\nA room with a view of tomorrow.\\nFictional capsule homes among the clouds.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:skypod-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "86419052901b64cc13bae14202c99ec79d31fe4372570663fcb64f394386144c",
-      "sig": "a632ba32afca09891c9ed4cdd2ea28c4298053433f480f319d4569461c651b011d97aac8e731ec398ead376f33c49a1ceaf6d8883fa05b12fdb6361777229814"
+      "id": "840c7c3c745642ef62930c64ab4f2c5a7210bb24a932cf2a8cdf48e5e508c159",
+      "sig": "eb07731ae4853d31e74532461bf179edaa22975cc2b5e2f1caeea54df45555a9681179f7365749bae54e0b7b7c99145560a13d858dd646cff9f81a1c751e2c0f"
     }
   },
   {
     "campaign": "astro-radio-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -723,7 +723,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -735,7 +735,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -745,15 +745,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Astro Radio text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"ASTRO RADIO\\nGood music travels light-years. Tune into the cosmos.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:astro-radio-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "c315fddcd07a47621d77ddafaec3f42040e08da649ab28386d3f64b8d440b6f6",
-      "sig": "c32111a6f7f5191b981aecef1ea107006364dde8b305814e415999542597a85a1a5ab51ddb00f3abc1da58496f9c0a308dedcae00f77d6ed99a33269b5f1946f"
+      "id": "73083c514c53bb1392b8d1552a65ba5487179bd1c5e34bf2fb68f73f269c2330",
+      "sig": "d24fe7fd69bc07101cf29a73f9dd37d5f36a23b2a0c015fa101c100c2168659bf039bb5e2c51d49e15950ea80ae4f3b23b8a556cd12a74eace600dc019329926"
     }
   },
   {
     "campaign": "nebula-post-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -773,7 +773,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -785,7 +785,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -795,15 +795,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Nebula Post text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"NEBULA POST — Your parcel. Any planet.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:nebula-post-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "a18b15b17f753883b0c613d1f4d7b6959132a5a9cf5c74217a208f204f0f7f68",
-      "sig": "3a93de3413ed0bffa6c4a4a4357817005459aa7ea0bdd47740715f9b95884516174ead19f339f674f583672a74a76045627e2b929da3940a0e237f32c3c85206"
+      "id": "eebd3bdfb4fd3fe5637cd98f1d64cecb407970588799a9adc0f0bdaf8bccab5f",
+      "sig": "b18d13ee17d83fe82e7c113614c967ce82d128a28499769fdda16d308e4e8cba889b89fc93a1471b6a9324c187b0e2adfed3839587ccc44e8e472a8c85e9741c"
     }
   },
   {
     "campaign": "ion-air-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -823,7 +823,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -835,7 +835,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -845,15 +845,15 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Ion Air text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"ION AIR — Your next stop: orbit. Window seats available.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:ion-air-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "4cf6e0ced65b5e2fb78059ab09886ecd5463f38f61f00b728a1154c8dd68c86d",
-      "sig": "cee77bc3b170c85f6e0a3c4181ef83348db1cbe497b51cf674d281a0965280f6bc9aae0a8f61bb5385cb7228ce53a458664bb68f8837cb4af4de8dd796194348"
+      "id": "e5e713bcb27d824610ffad415c8304b62f20a0568fa986e67d137e4a0d0c578a",
+      "sig": "3b7e0953132ea46b273d63e0eaf1a4a3a11358180f7b545988aec038435ebd4e85c374828efb144513f1e3dc20e0af71570492502d51290b1abce313abc936ed"
     }
   },
   {
     "campaign": "moon-gardens-text",
     "event": {
       "kind": 30100,
-      "created_at": 1793530092,
+      "created_at": 1793531970,
       "tags": [
         [
           "d",
@@ -873,7 +873,7 @@
         ],
         [
           "k",
-          "link"
+          "click"
         ],
         [
           "S",
@@ -885,7 +885,7 @@
         ],
         [
           "expiration",
-          "2108890092"
+          "2108891970"
         ],
         [
           "D",
@@ -895,8 +895,8 @@
       ],
       "content": "{\"max_payouts\":3,\"call_to_action\":\"\",\"link\":\"https://nostr-ads.ngengine.org/#showcase\",\"description\":\"Fictional Moon Gardens text advertisement.\",\"bid\":1000,\"hold_time\":900,\"payload\":\"MOON\\nGARDENS\\n\\nGrow\\nbeyond\\nEarth.\\n\\nA little green,\\na little closer\\nto the stars.\",\"payout_reset_interval\":3600,\"context\":\"nostrads-demo:moon-gardens-text\"}",
       "pubkey": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
-      "id": "c02cf423c0f52db0335bca1c46a5af6f4e38d1ee6920e52ca63f03cea6d433c2",
-      "sig": "dc98bef941ca498ea11782544fd9e8b3e7cef587b32f954c9f1faa29cccc06713a5c2463d5b864d2d343a6e965f3003ade85c23a174b2e49b896ed7f367453bf"
+      "id": "795809f148725eccb650e53bdce8c57bb33d413add257ae7e29c40d0d18ff364",
+      "sig": "a8ecc240ca9b431540697373a354ceeba6a58119577d7a9a7fb4a315002f598ce49c4dd8f28c7057fe3f0eecc9e21621b7edeee84891fae2d24eabaa55536813"
     }
   }
 ]

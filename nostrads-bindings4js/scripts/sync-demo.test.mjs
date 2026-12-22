@@ -29,7 +29,7 @@ function fixture({ age = 0, remaining = tenYears, missing = [] } = {}) {
     };
     const event = signEvent({
         created_at: now - age, kind: 30100,
-        tags: [['d', 'stable-demo-campaign'], ['k', 'link'], ['s', '256x512'], ['m', 'image/png'], ['expiration', String(now + remaining)],
+        tags: [['d', 'stable-demo-campaign'], ['k', 'click'], ['s', '256x512'], ['m', 'image/png'], ['expiration', String(now + remaining)],
             ['D', catalog.delegate, 'already-encrypted-wallet-configuration']],
         content: JSON.stringify({ max_payouts: 3, call_to_action: 'Open', link: 'https://example.com',
             description: 'Demo', bid: 1000, hold_time: 900, payload: imageUrl,
