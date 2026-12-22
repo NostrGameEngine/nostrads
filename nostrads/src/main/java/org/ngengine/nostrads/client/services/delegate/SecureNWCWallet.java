@@ -82,6 +82,31 @@ final class SecureNWCWallet extends NWCWallet {
         }
     }
 
+    /**
+     * Only explicit rejections authorize releasing the payment reservation.
+     * Generic errors and timeouts can arrive after the wallet has submitted a payment.
+     */
+    static boolean isDefinitiveFailure(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof NWCException) {
+                return List
+                    .of(
+                        "RATE_LIMITED",
+                        "NOT_IMPLEMENTED",
+                        "INSUFFICIENT_BALANCE",
+                        "QUOTA_EXCEEDED",
+                        "RESTRICTED",
+                        "UNAUTHORIZED",
+                        "UNSUPPORTED_ENCRYPTION"
+                    )
+                    .contains(((NWCException) current).getCode());
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
     @Override
     public void close() {
         super.close();
@@ -120,7 +145,13 @@ final class SecureNWCWallet extends NWCWallet {
                             Throwable cause = error;
                             while (cause != null && !(cause instanceof NWCException)) cause = cause.getCause();
                             if (cause != null) {
-                                reject.accept(new NWCException("WALLET_ERROR", "Wallet rejected the payment request"));
+                                String code = ((NWCException) cause).getCode();
+                                reject.accept(
+                                    new NWCException(
+                                        isDefinitiveFailure(cause) ? code : "UNCERTAIN",
+                                        "Wallet payment failed or its result is uncertain"
+                                    )
+                                );
                             } else {
                                 reject.accept(new IllegalStateException("Wallet payment failed or its result is uncertain"));
                             }

@@ -176,8 +176,13 @@ public final class ClickConfirmationStore implements AutoCloseable {
         acquire();
         try {
             Map<String, Object> entry = active(bidId, offerId);
-            entry.put("confirmed", true);
-            commit();
+            Object previous = entry.put("confirmed", true);
+            try {
+                commit();
+            } catch (RuntimeException error) {
+                entry.put("confirmed", previous);
+                throw error;
+            }
             ready = claim(entry, offerId);
         } finally {
             lock.add(Boolean.TRUE);

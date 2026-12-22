@@ -87,7 +87,6 @@ import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.NGEUtils;
 import org.ngengine.platform.VStore;
 import org.ngengine.wallets.PayResponse;
-import org.ngengine.wallets.nip47.NWCException;
 import org.ngengine.wallets.nip47.NWCUri;
 
 public class DelegateService extends AbstractAdService {
@@ -872,15 +871,6 @@ public class DelegateService extends AbstractAdService {
             tracker.settleRoutingFee(bidId, "budget", reserved, payment.feesPaid(), budgetWindow);
         }
 
-        private boolean isDefinitiveWalletFailure(Throwable error) {
-            Throwable current = error;
-            while (current != null) {
-                if (current instanceof NWCException) return true;
-                current = current.getCause();
-            }
-            return false;
-        }
-
         @Override
         public synchronized void onBail(NegotiationHandler neg, AdBailEvent event, boolean initiatedByCounterparty) {
             logger.info("Bail event received: " + event);
@@ -979,7 +969,7 @@ public class DelegateService extends AbstractAdService {
                             settleRoutingFee(bidId, payment, maxRoutingFeeMsats, budgetWindow);
                             logger.finer("Invoice paid");
                         } catch (Exception paymentError) {
-                            if (isDefinitiveWalletFailure(paymentError)) {
+                            if (SecureNWCWallet.isDefinitiveFailure(paymentError)) {
                                 tracker.refund(bidId, "budget", totalMsats, budgetWindow);
                                 tracker.refund(bidId, "payouts", 1, payoutWindow);
                             } else if (collectFee) {
@@ -1042,7 +1032,7 @@ public class DelegateService extends AbstractAdService {
                                     return payment;
                                 })
                                 .catchException(ex -> {
-                                    if (!feePaymentSubmitted.get() || isDefinitiveWalletFailure(ex)) {
+                                    if (!feePaymentSubmitted.get() || SecureNWCWallet.isDefinitiveFailure(ex)) {
                                         tracker.refund(
                                             bidId,
                                             "budget",

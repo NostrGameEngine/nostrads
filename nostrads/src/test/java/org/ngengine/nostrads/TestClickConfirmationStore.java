@@ -272,6 +272,72 @@ public class TestClickConfirmationStore {
         }
     }
 
+    @Test(timeout = 10000)
+    public void failedConfirmationBeforeRequestCannotAuthorizePayment() throws Exception {
+        MemoryStore disk = new MemoryStore();
+        AdOfferEvent offer = offer();
+        try (ClickConfirmationStore store = new ClickConfirmationStore(disk)) {
+            store.accept(BID, offer, Instant.now().plusSeconds(60), true).await();
+            disk.fail.set(true);
+            assertThrows(IllegalStateException.class, () -> store.confirm(BID, offer.getId()));
+            disk.fail.set(false);
+            CountDownLatch authorized = new CountDownLatch(1);
+            store
+                .awaitPayment(BID, offer.getId(), request(offer))
+                .then(ignored -> {
+                    authorized.countDown();
+                    return null;
+                });
+            assertFalse("A failed confirmation was retained in memory", authorized.await(150, TimeUnit.MILLISECONDS));
+            try (ClickConfirmationStore restored = new ClickConfirmationStore(disk)) {
+                assertFalse(Boolean.TRUE.equals(restored.recoverable().get(0).get("confirmed")));
+            }
+            store.confirm(BID, offer.getId());
+            assertTrue(authorized.await(2, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void simultaneousConfirmationsClaimPaymentOnlyOnce() throws Exception {
+        MemoryStore disk = new MemoryStore();
+        AdOfferEvent offer = offer();
+        try (ClickConfirmationStore store = new ClickConfirmationStore(disk)) {
+            store.accept(BID, offer, Instant.now().plusSeconds(60), true).await();
+            CountDownLatch start = new CountDownLatch(1);
+            CountDownLatch done = new CountDownLatch(24);
+            CountDownLatch authorized = new CountDownLatch(1);
+            AtomicInteger claims = new AtomicInteger();
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            store
+                .awaitPayment(BID, offer.getId(), request(offer))
+                .then(ignored -> {
+                    claims.incrementAndGet();
+                    authorized.countDown();
+                    return null;
+                });
+            for (int i = 0; i < 24; i++) {
+                Thread.startVirtualThread(() -> {
+                    try {
+                        start.await();
+                        store.confirm(BID, offer.getId());
+                    } catch (Throwable error) {
+                        failure.compareAndSet(null, error);
+                    } finally {
+                        done.countDown();
+                    }
+                });
+            }
+            start.countDown();
+            assertTrue(done.await(5, TimeUnit.SECONDS));
+            assertNull(failure.get());
+            assertTrue(authorized.await(2, TimeUnit.SECONDS));
+            assertEquals(1, claims.get());
+            try (ClickConfirmationStore restored = new ClickConfirmationStore(disk)) {
+                assertTrue(restored.recoverable().isEmpty());
+            }
+        }
+    }
+
     private static class MemoryStore extends VStore {
 
         private final AtomicReference<byte[]> bytes = new AtomicReference<>();

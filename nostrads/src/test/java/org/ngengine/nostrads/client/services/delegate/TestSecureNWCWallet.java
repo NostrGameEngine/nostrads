@@ -37,6 +37,7 @@ import org.ngengine.nostr4j.signer.NostrSigner;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEUtils;
 import org.ngengine.wallets.PayResponse;
+import org.ngengine.wallets.nip47.NWCException;
 import org.ngengine.wallets.nip47.NWCUri;
 import org.ngengine.wallets.nip47.NWCWallet;
 
@@ -78,11 +79,54 @@ public class TestSecureNWCWallet {
         }
     }
 
+    @Test
+    public void uncertainWalletErrorsCannotReleaseReservedFunds() {
+        for (String code : List.of("INTERNAL", "OTHER", "PAYMENT_FAILED", "UNCERTAIN", "unknown")) {
+            assertFalse(code, SecureNWCWallet.isDefinitiveFailure(new NWCException(code, "Test")));
+        }
+        for (String code : List.of(
+            "RATE_LIMITED",
+            "NOT_IMPLEMENTED",
+            "INSUFFICIENT_BALANCE",
+            "QUOTA_EXCEEDED",
+            "RESTRICTED",
+            "UNAUTHORIZED",
+            "UNSUPPORTED_ENCRYPTION"
+        )) {
+            assertTrue(code, SecureNWCWallet.isDefinitiveFailure(new IllegalStateException(new NWCException(code, "Test"))));
+        }
+        assertFalse(SecureNWCWallet.isDefinitiveFailure(new IllegalStateException("No wallet response")));
+    }
+
+    @Test(timeout = 10000)
+    public void preservesSafeErrorCodesAndRedactsWalletMessages() throws Exception {
+        NostrPrivateKey walletKey = NostrPrivateKey.generate();
+        NostrKeyPairSigner signer = new NostrKeyPairSigner(new NostrKeyPair(walletKey));
+        for (String code : List.of("INTERNAL", "PAYMENT_FAILED", "QUOTA_EXCEEDED")) {
+            NWCUri uri = new NWCUri(walletKey.getPublicKey(), List.of(), NostrPrivateKey.generate().asHex(), null);
+            WalletPool pool = new WalletPool(signer, uri.getSigner().getPublicKey().await(), "unused");
+            pool.errorCode = code;
+            SecureNWCWallet wallet = new SecureNWCWallet(pool, uri);
+            try {
+                Exception error = assertThrows(
+                    Exception.class,
+                    () ->
+                        wallet.payInvoice("unused", 1000, 10, Instant.now().plusSeconds(60), Bolt11NetworkType.MAINNET).await()
+                );
+                assertFalse(error.toString().contains("secret wallet detail"));
+                assertEquals("QUOTA_EXCEEDED".equals(code), SecureNWCWallet.isDefinitiveFailure(error));
+            } finally {
+                wallet.close();
+            }
+        }
+    }
+
     private static final class WalletPool extends NostrPool {
 
         private final NostrKeyPairSigner wallet;
         private final NostrPublicKey client;
         private final String preimage;
+        private String errorCode;
         private Consumer<SignedNostrEvent> publishRequest;
         private final AsyncTask<SignedNostrEvent> published = AsyncTask.create((resolve, reject) -> publishRequest = resolve);
         private SignedNostrEvent publishedRequest;
@@ -119,6 +163,12 @@ public class TestSecureNWCWallet {
                             "{\"result_type\":\"pay_invoice\",\"error\":null,\"result\":{\"preimage\":\"" +
                             preimage +
                             "\",\"fees_paid\":15000}}";
+                        if (errorCode != null) {
+                            result =
+                                "{\"result_type\":\"pay_invoice\",\"error\":{\"code\":\"" +
+                                errorCode +
+                                "\",\"message\":\"secret wallet detail\"},\"result\":null}";
+                        }
                         return wallet
                             .encrypt(result, client, NostrSigner.EncryptAlgo.NIP44)
                             .compose(encrypted ->
