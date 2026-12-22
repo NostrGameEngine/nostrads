@@ -12,30 +12,22 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import java.net.InetAddress;
 import java.net.URI;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import org.ngengine.bolt11.Bolt11NetworkType;
-import org.ngengine.nostr4j.NostrFilter;
 import org.ngengine.nostr4j.NostrPool;
-import org.ngengine.nostr4j.event.UnsignedNostrEvent;
-import org.ngengine.nostr4j.signer.NostrKeyPairSigner;
-import org.ngengine.nostr4j.signer.NostrSigner;
 import org.ngengine.nostrads.client.negotiation.InvoiceValidator;
 import org.ngengine.nostrads.security.VerifiedNostrPool;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
-import org.ngengine.platform.NGEUtils;
 import org.ngengine.wallets.PayResponse;
 import org.ngengine.wallets.nip47.NWCException;
 import org.ngengine.wallets.nip47.NWCUri;
 import org.ngengine.wallets.nip47.NWCWallet;
 
 /**
- * NIP-47 wallet path that authenticates replies through a verified pool and enforces max_fee.
+ * NIP-47 wallet path that authenticates replies and validates payment results.
  */
 final class SecureNWCWallet extends NWCWallet {
 
@@ -45,7 +37,7 @@ final class SecureNWCWallet extends NWCWallet {
         this(validatedPool(uri), uri);
     }
 
-    private SecureNWCWallet(NostrPool pool, NWCUri uri) {
+    SecureNWCWallet(NostrPool pool, NWCUri uri) {
         super(pool, uri);
         this.ownedPool = pool;
     }
@@ -111,65 +103,31 @@ final class SecureNWCWallet extends NWCWallet {
             return AsyncTask.failed(new IllegalArgumentException("NWC request expiry must be in the future"));
         }
 
-        Map<String, Object> params = new HashMap<>();
-        params.put("invoice", Objects.requireNonNull(invoice));
-        params.put("amount", amountMsats);
-        params.put("max_fee", maxRoutingFeeMsats);
-        Map<String, Object> requestBody = new HashMap<>();
-        requestBody.put("method", "pay_invoice");
-        requestBody.put("params", params);
-        String requestJson = NGEPlatform.get().toJSON(requestBody);
-        NostrKeyPairSigner signer = uri.getSigner();
-
-        return signer
-            .getPublicKey()
-            .compose(clientPubkey -> {
-                UnsignedNostrEvent request = new UnsignedNostrEvent()
-                    .withKind(REQUEST_KIND)
-                    .withContent(requestJson)
-                    .withExpiration(requestExpiry)
-                    .withTag("p", uri.getPubkey().asHex());
-                return signer
-                    .encrypt(requestJson, uri.getPubkey(), NostrSigner.EncryptAlgo.NIP04)
-                    .compose(encrypted -> signer.sign(request.withContent(encrypted)))
-                    .compose(signedRequest -> {
-                        pool.publish(signedRequest);
-                        Duration timeout = Duration.between(Instant.now(), requestExpiry);
-                        return pool
-                            .fetch(
-                                new NostrFilter()
-                                    .withKind(RESPONSE_KIND)
-                                    .withAuthor(uri.getPubkey())
-                                    .withTag("e", signedRequest.getId())
-                                    .withTag("p", clientPubkey.asHex())
-                                    .limit(1),
-                                1,
-                                timeout
-                            )
-                            .then(responses -> {
-                                if (responses.isEmpty()) throw new IllegalStateException("NWC payment response timed out");
-                                return responses.get(0);
-                            });
-                    });
-            })
-            .compose(response -> signer.decrypt(response.getContent(), uri.getPubkey(), NostrSigner.EncryptAlgo.NIP04))
-            .then(decrypted -> {
-                Map<String, Object> response = NGEPlatform.get().fromJSON(decrypted, Map.class);
-                if (!"pay_invoice".equals(response.get("result_type"))) {
-                    throw new IllegalStateException("Unexpected NWC payment response type");
+        return NGEPlatform
+            .get()
+            .wrapPromise((resolve, reject) -> {
+                try {
+                    super
+                        .payInvoice(Objects.requireNonNull(invoice), amountMsats, requestExpiry)
+                        .then(payment -> {
+                            InvoiceValidator.validatePaymentPreimage(invoice, payment.preimage(), invoiceNetwork);
+                            Long feesPaid = payment.feesPaid();
+                            if (feesPaid != null && feesPaid < 0) throw new SecurityException("Invalid NWC routing fee");
+                            resolve.accept(payment);
+                            return null;
+                        })
+                        .catchException(error -> {
+                            Throwable cause = error;
+                            while (cause != null && !(cause instanceof NWCException)) cause = cause.getCause();
+                            if (cause != null) {
+                                reject.accept(new NWCException("WALLET_ERROR", "Wallet rejected the payment request"));
+                            } else {
+                                reject.accept(new IllegalStateException("Wallet payment failed or its result is uncertain"));
+                            }
+                        });
+                } catch (Exception error) {
+                    reject.accept(new IllegalStateException("Wallet payment failed or its result is uncertain"));
                 }
-                Map<String, Object> error = (Map<String, Object>) response.get("error");
-                if (error != null) {
-                    throw new NWCException(NGEUtils.safeString(error.get("code")), NGEUtils.safeString(error.get("message")));
-                }
-                Map<String, Object> result = (Map<String, Object>) Objects.requireNonNull(response.get("result"));
-                String preimage = NGEUtils.safeString(Objects.requireNonNull(result.get("preimage")));
-                InvoiceValidator.validatePaymentPreimage(invoice, preimage, invoiceNetwork);
-                Long feesPaid = result.get("fees_paid") == null ? null : NGEUtils.safeMSats(result.get("fees_paid"));
-                if (feesPaid != null && (feesPaid < 0 || feesPaid > maxRoutingFeeMsats)) {
-                    throw new SecurityException("NWC wallet exceeded the authorized max_fee");
-                }
-                return new PayResponse(preimage, feesPaid, null);
             });
     }
 }
