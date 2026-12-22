@@ -146,10 +146,10 @@
             <input id="nwc" type="password" name="nwc" placeholder="nostr+walletconnect://…" required />
             <p id="wallet-budget-status" role="status" aria-live="polite"></p>
             <div class="wallet-warning" id="wallet-limit-warning" hidden>
-                <strong>Set a spending limit in your wallet</strong>
+                <strong>Check your wallet’s spending limit</strong>
                 <p id="wallet-budget-warning-detail"></p>
-                <p>The campaign’s daily budget does not enforce a limit on the NWC connection. Check the spending limit in your wallet.</p>
-                <label class="wallet-confirm" id="wallet-budget-confirm"><input type="checkbox" id="confirm-wallet-limit"><span>I have set a spending limit for this connection in my wallet.</span></label>
+                <p>A compromised delegate could spend up to the limit on this wallet connection. Set a spending limit in your wallet to protect your funds.</p>
+                <label class="wallet-confirm" id="wallet-budget-confirm"><input type="checkbox" id="confirm-wallet-limit"><span>I understand the risk and have checked this connection’s spending limit.</span></label>
             </div>
             <label for="delegate-key"
                 ><span>Delegate</span

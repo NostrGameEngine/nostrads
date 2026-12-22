@@ -236,18 +236,24 @@ try {
         unlockedPubkey,
         'NIP-49 vector mismatch'
     );
-    await page.reload();
-    await page.waitForFunction(() => !document.querySelector('#logout').hidden);
-    assert.equal(
-        await page.evaluate(async () => (await import('/src/console/components/session.js')).getSession().pubkey),
-        unlockedPubkey,
-        'encrypted-key login was not restored'
-    );
     const remembered = JSON.parse(await page.evaluate(() => localStorage.getItem('nostrads:account:v1')));
-    assert(!('password' in remembered) && !('password' in JSON.parse(remembered.state)), 'password was saved');
+    const rememberedState = JSON.parse(remembered.state);
+    assert.equal(rememberedState.encryptedKey, encrypted);
+    assert(!('key' in rememberedState) && !('password' in rememberedState), 'plaintext key or password was saved');
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector('#auth-dialog').open);
+    assert.equal(await page.locator('#encrypted-key').inputValue(), encrypted);
+    assert.equal(await page.locator('#logout').isHidden(), true);
+    await page.locator('#key-password').fill('nostr');
+    await page.locator('#auth-submit').click();
+    await page.waitForFunction(() => !document.querySelector('#logout').hidden, null, { timeout: 45000 });
+    assert.equal(await page.evaluate(async () => (await import('/src/console/components/session.js')).getSession().pubkey), unlockedPubkey);
     const secondTab = await page.context().newPage();
     await secondTab.goto(runtime.base + '/src/console/');
-    await secondTab.waitForFunction(() => !document.querySelector('#logout').hidden);
+    await secondTab.waitForFunction(() => document.querySelector('#auth-dialog').open);
+    await secondTab.locator('#key-password').fill('nostr');
+    await secondTab.locator('#auth-submit').click();
+    await secondTab.waitForFunction(() => !document.querySelector('#logout').hidden, null, { timeout: 45000 });
     await page.locator('#logout').click();
     await secondTab.waitForFunction(() => document.querySelector('#logout').hidden);
     assert.equal(

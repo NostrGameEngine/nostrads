@@ -24,7 +24,8 @@ export async function setupWalletBudget(view, lifecycle) {
     const warning = view.querySelector('#wallet-limit-warning');
     const detail = view.querySelector('#wallet-budget-warning-detail');
     const confirm = view.querySelector('#confirm-wallet-limit');
-    const isDemo = config.testmode === true;
+    const isDemoWallet = () => config.testmode === true && Boolean(config.testmode_config?.nwc)
+        && input.value.trim() === config.testmode_config.nwc.trim();
     let version = 0;
     let network;
     let timer;
@@ -32,17 +33,20 @@ export async function setupWalletBudget(view, lifecycle) {
     let checkedConnection;
     let state = 'empty';
     let confirmationPolicy;
+    let confirmationBudget;
 
     function expected() { return campaignBudget(daily.value, endDate.value); }
     function render() {
         warning.hidden = true;
         status.textContent = '';
         delete status.dataset.state;
-        if (isDemo || !input.value.trim()) { state = 'empty'; return; }
+        if (isDemoWallet() || !input.value.trim()) { state = 'empty'; return; }
         const target = expected();
         const policy = JSON.stringify([input.value, daily.value, endDate.value, target?.days]);
         if (policy !== confirmationPolicy) { confirm.checked = false; confirmationPolicy = policy; }
         if (!budget) { state = 'checking'; status.textContent = 'Checking the wallet’s spending limit…'; return; }
+        const budgetPolicy = JSON.stringify([budget.status, budget.totalMsats, budget.usedMsats, budget.period, budget.renewsAt]);
+        if (budgetPolicy !== confirmationBudget) { confirm.checked = false; confirmationBudget = budgetPolicy; }
         const summary = target
             ? `Campaign budget: ${sats(target.dailyMsats)} sats × ${target.days} day${target.days === 1 ? '' : 's'} = ${sats(target.totalMsats)} sats.`
             : 'Choose a daily budget and a future end date to compare the wallet limit.';
@@ -67,15 +71,16 @@ export async function setupWalletBudget(view, lifecycle) {
             detail.textContent = `The wallet’s ${budget.period} limit renews before the campaign ends. Check that its limit covers the full campaign; it cannot be compared with a single total allowance.`;
             return;
         }
-        if (remaining !== target.totalMsats) {
-            state = 'mismatch';
-            status.dataset.state = 'error';
-            status.textContent = `${summary} The wallet has ${sats(remaining)} sats of spending allowance left (${sats(budget.totalMsats)} sats limit, ${sats(budget.usedMsats)} sats used). Adjust the wallet limit to match the campaign.`;
+        if (remaining > target.totalMsats) {
+            state = 'unverified';
+            warning.hidden = false;
+            status.textContent = summary;
+            detail.textContent = `The wallet allows ${sats(remaining)} sats, more than the campaign budget. Reduce the wallet limit to restrict your exposure.`;
             return;
         }
         state = 'matched';
         status.dataset.state = 'success';
-        status.textContent = `${summary} Wallet spending allowance matches.`;
+        status.textContent = `${summary} Wallet spending allowance is within the campaign budget.`;
     }
     function validConnection(connection) {
         try {
@@ -91,7 +96,7 @@ export async function setupWalletBudget(view, lifecycle) {
         network?.close();
         network = null;
         checkedConnection = input.value.trim();
-        if (isDemo || !input.value.trim()) { budget = null; render(); return; }
+        if (isDemoWallet() || !input.value.trim()) { budget = null; render(); return; }
         if (!validConnection(input.value.trim())) { budget = {status: 'invalid'}; render(); return; }
         budget = null;
         render();
@@ -119,9 +124,10 @@ export async function setupWalletBudget(view, lifecycle) {
         budget = null;
         checkedConnection = undefined;
         confirmationPolicy = undefined;
+        confirmationBudget = undefined;
         confirm.checked = false;
         render();
-        if (!isDemo && input.value.trim()) timer = setTimeout(check, 500);
+        if (!isDemoWallet() && input.value.trim()) timer = setTimeout(check, 500);
     }
     input.addEventListener('input', connectionChanged);
     input.addEventListener('change', () => {
@@ -129,15 +135,14 @@ export async function setupWalletBudget(view, lifecycle) {
     });
     for (const field of [daily, endDate]) field.addEventListener('input', render);
     lifecycle.cleanup.push(() => { version++; clearTimeout(timer); network?.close(); });
-    if (input.value.trim() && !isDemo) check();
+    if (input.value.trim() && !isDemoWallet()) check();
     else render();
     return {
         async beforePublish() {
-            if (isDemo) return;
+            if (isDemoWallet()) return;
             await check();
             if (state === 'invalid') throw new Error('Enter a valid Nostr Wallet Connect URL.');
             if (!expected()) throw new Error('Choose a daily budget and a future end date.');
-            if (state === 'mismatch') throw new Error('The wallet spending allowance must match the campaign budget.');
             if (state !== 'matched' && !confirm.checked) {
                 throw new Error('Confirm that this NWC connection has a spending limit in your wallet.');
             }

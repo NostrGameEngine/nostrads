@@ -100,3 +100,15 @@ task browserConsoleNetworkTest(type: Exec) {
     description = 'Checks delegate discovery and encrypted wallet budget verification in Chrome'
     commandLine 'node', 'scripts/test-console-network.mjs'
 }
+
+task encryptedSessionTest(type: Exec) {
+    group = 'verification'
+    commandLine 'node', 'scripts/test-encrypted-session.mjs'
+}
+
+task walletBudgetTest(type: Exec) {
+    group = 'verification'
+    commandLine 'node', 'scripts/test-security-policy.mjs'
+}
+
+browserConsoleTest.dependsOn encryptedSessionTest, walletBudgetTest

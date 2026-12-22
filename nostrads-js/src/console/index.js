@@ -25,6 +25,13 @@ function openLogin() {
     if (!dialog.open) dialog.showModal();
 }
 window.addEventListener('nostrads:login-request', openLogin);
+window.addEventListener('nostrads:unlock-request', ({ detail }) => {
+    openLogin();
+    dialog.querySelector('[data-method="ncryptsec"]').click();
+    document.querySelector('#encrypted-key').value = detail.encryptedKey;
+    document.querySelector('#auth-status').textContent = 'Enter your password to unlock your account.';
+    document.querySelector('#key-password').focus();
+});
 document.querySelector('#login').addEventListener('click', () => {
     if (!getSession()) openLogin();
     else {

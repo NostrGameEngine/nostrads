@@ -29,10 +29,10 @@ does not prove that a campaign has stopped everywhere.
 Use **Log in** to choose a browser extension (NIP-07), a remote signer (NIP-46,
 `bunker://` or `nostrconnect://`), an `nsec` key, or an encrypted `ncryptsec` key
 (NIP-49). Encrypted keys require their password and support scrypt parameters up
-to a 256 MiB memory limit. The console remembers your account in local storage
-and restores access when you reopen it. For key login, this stores the signing
-key, including the unlocked key after an encrypted-key login; passwords are not
-saved. Remote signers retain their connection key, while browser extensions keep
+to a 256 MiB memory limit. Signing in with an `nsec` saves the signing key in
+local storage. With `ncryptsec`, the console saves only the encrypted key and
+asks for your password when you reopen it. The password stays out of storage.
+Remote signers retain their connection key, while browser extensions keep
 control of the signing key. **Log out** removes the saved account and signs out
 other open console tabs. Wallet connections are not saved. Public signed campaigns
 and account-specific network preferences are saved locally.

@@ -29,18 +29,18 @@ function forgetAccount() {
     } catch (_) {}
 }
 
-function rememberAccount() {
+function rememberAccount(encryptedKey) {
     try {
         localStorage.setItem(
             sessionStorageKey,
-            JSON.stringify({ version: 1, pubkey: current.pubkey, method: current.method, state: current.signer.exportState() })
+            JSON.stringify({ version: 1, pubkey: current.pubkey, method: current.method, state: current.method === 'ncryptsec' ? JSON.stringify({ method: 'ncryptsec', encryptedKey }) : current.signer.exportState() })
         );
     } catch (_) {
         forgetAccount();
     }
 }
 
-function authenticate(method, start, expectedPubkey, expectedSavedAccount) {
+function authenticate(method, start, expectedPubkey, expectedSavedAccount, encryptedKey) {
     cancelLogin();
     const signer = NostrAds.newSignerSession();
     return new Promise((resolve, reject) => {
@@ -62,7 +62,7 @@ function authenticate(method, start, expectedPubkey, expectedSavedAccount) {
                 }
                 closeSession();
                 current = { pubkey, method, auth: signer.getAuth(), signer };
-                if (expectedSavedAccount === undefined) rememberAccount();
+                if (expectedSavedAccount === undefined) rememberAccount(encryptedKey);
                 changed();
                 resolve(current);
             }, attempt);
@@ -78,7 +78,7 @@ export function login(method, value, password, relays, notice) {
     return authenticate(method, (signer, callback, attempt) =>
         signer.login(method, value, password, relays, callback, (type, url) => {
             if (pending === attempt) notice?.(type, url);
-        })
+        }), undefined, undefined, method === 'ncryptsec' ? value : undefined
     );
 }
 
@@ -95,6 +95,15 @@ export async function restoreSession(notice = (type, url) => {
             !['extension', 'nsec', 'ncryptsec', 'bunker', 'connect'].includes(account.method) ||
             typeof account.state !== 'string'
         ) throw new Error('Invalid saved account');
+        if (account.method === 'ncryptsec') {
+            const savedState = JSON.parse(account.state);
+            if (typeof savedState.encryptedKey !== 'string' || !savedState.encryptedKey.startsWith('ncryptsec1')) {
+                forgetAccount();
+                throw new Error('Please log in again with your encrypted key.');
+            }
+            window.dispatchEvent(new CustomEvent('nostrads:unlock-request', { detail: { encryptedKey: savedState.encryptedKey } }));
+            return null;
+        }
         return await authenticate(account.method, (signer, callback, attempt) =>
             signer.restore(account.state, callback, (type, url) => {
                 if (pending === attempt) notice?.(type, url);
