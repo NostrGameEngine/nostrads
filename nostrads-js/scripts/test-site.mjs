@@ -118,6 +118,10 @@ export async function testSite(runtime, page) {
     assert.deepEqual(options.advertisersWhitelist, [config.advertiser]);
     assert.deepEqual(options.allowedImageOrigins, config.imageOrigins);
     assert.equal(new URL(options.worker).pathname, '/src/nostrads-worker.js');
+    const clientUrl = await page.locator('script[src*="nostrads-client.js"]').getAttribute('src');
+    const version = new URL(clientUrl, runtime.base).searchParams.get('v');
+    assert(version);
+    assert.equal(new URL(worker.url()).searchParams.get('v'), version);
     assert.equal(requests.filter((x) => x.method === 'registerAdspace').length, 2);
     assert(
         await page

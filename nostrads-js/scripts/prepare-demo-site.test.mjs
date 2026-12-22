@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import { versionDisplayAssets } from './version-display-assets.mjs';
 import { prepareDemoSite } from './prepare-demo-site.mjs';
 
 const commit = 'a'.repeat(40);
@@ -80,5 +82,32 @@ test('production wallet fields are never carried into a demo and invalid build I
         assert.equal(JSON.parse(await readFile(join(root, 'console/config.json'))).testmode, false);
         await prepareDemoSite(root, previous, commit);
         assert(!JSON.parse(await readFile(join(root, 'console/config.json'))).testmode_config.nwc);
+    });
+});
+
+test('home and embed use a new client and worker version when only the worker changes', async () => {
+    await fixture(async root => {
+        const site = pathToFileURL(root + '/');
+        for (const file of ['index.html', 'embed.html', 'landing.js', 'embed-frame.js']) {
+            await writeFile(join(root, file), await readFile(new URL('../src/' + file, import.meta.url)));
+        }
+        await writeFile(join(root, 'nostrads-client.js'), 'client');
+        const version = async () => {
+            await versionDisplayAssets(site);
+            const versions = new Set();
+            for (const file of ['index.html', 'embed.html']) {
+                const html = await readFile(join(root, file), 'utf8');
+                const matches = [...html.matchAll(/src="\.\/(?:nostrads-client|landing|embed-frame)\.js\?v=([a-f0-9]{20})"/g)];
+                assert.equal(matches.length, 2);
+                for (const match of matches) versions.add(match[1]);
+            }
+            assert.equal(versions.size, 1);
+            return [...versions][0];
+        };
+        await writeFile(join(root, 'nostrads-worker.js'), 'worker 1');
+        const first = await version();
+        assert.equal(await version(), first);
+        await writeFile(join(root, 'nostrads-worker.js'), 'worker 2');
+        assert.notEqual(await version(), first);
     });
 });

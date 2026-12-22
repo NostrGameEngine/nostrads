@@ -21,6 +21,9 @@ try {
     if ((params.has('moderatorKey') || rules) && (!moderatorKey || !rules)) throw new Error('Incomplete moderation settings');
     if (network === 'demo') slot.querySelector('span').textContent = 'Waiting for a demo ad in this format…';
     const options = await websiteOptions(network);
+    // Use the same build as the client, even when the previous worker is still cached.
+    const worker = new URL('./nostrads-worker.js', import.meta.url);
+    worker.search = new URL(import.meta.url).search;
     const dispose = await NostrAds({
         ...options,
         appKey: options.appKey ?? appKey,
@@ -31,7 +34,7 @@ try {
         languages,
         category,
         requireCategory,
-        worker: new URL('./nostrads-worker.js?v=3', import.meta.url).href
+        worker: worker.href
     });
     window.addEventListener('pagehide', () => dispose(), {once: true});
 } catch (_) {

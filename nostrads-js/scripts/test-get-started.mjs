@@ -301,6 +301,10 @@ export async function testGetStarted(runtime, page) {
     const embedded = host.frameLocator('iframe');
     await embedded.locator('#website-ad').filter({hasText: 'Live text ad'}).waitFor();
     const worker = host.workers()[0];
+    const clientUrl = await embedded.locator('script[src*="nostrads-client.js"]').getAttribute('src');
+    const version = new URL(clientUrl, runtime.base).searchParams.get('v');
+    assert(version);
+    assert.equal(new URL(worker.url()).searchParams.get('v'), version);
     const requests = await worker.evaluate(() => self.invocations);
     const options = requests.find(request => request.method === 'initDisplay').args[0];
     assert.equal(options.appKey, npub);

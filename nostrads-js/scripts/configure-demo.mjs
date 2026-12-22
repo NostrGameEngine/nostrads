@@ -1,4 +1,5 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import { versionDisplayAssets } from './version-display-assets.mjs';
 
 // The deployment job receives only the public output of the isolated signing job.
 const advertiser = process.env.NOSTRADS_DEMO_PUBLIC_KEY;
@@ -7,3 +8,5 @@ const path = new URL('../src/demo/network.json', import.meta.url);
 const config = JSON.parse(await readFile(path, 'utf8'));
 config.advertiser = advertiser;
 await writeFile(path, `${JSON.stringify(config, null, 2)}\n`);
+
+await versionDisplayAssets(new URL('../src/', import.meta.url));

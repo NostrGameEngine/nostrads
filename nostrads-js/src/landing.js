@@ -57,11 +57,14 @@ try {
     const response = await fetch(new URL('./demo/network.json', import.meta.url));
     if (!response.ok) throw new Error('Demo configuration unavailable');
     const config = await response.json();
+    // Use the same build as the client, even when the previous worker is still cached.
+    const worker = new URL('./nostrads-worker.js', import.meta.url);
+    worker.search = new URL(import.meta.url).search;
     const demoOptions = {
         appKey: config.appKey,
         relays: config.relays,
         advertisersWhitelist: [config.advertiser],
-        worker: new URL('./nostrads-worker.js', import.meta.url).href,
+        worker: worker.href,
         allowedImageOrigins: config.imageOrigins
     };
     const dispose = await NostrAds(demoOptions, placements);
