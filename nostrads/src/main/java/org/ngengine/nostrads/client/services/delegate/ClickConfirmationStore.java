@@ -89,11 +89,23 @@ public final class ClickConfirmationStore implements AutoCloseable {
         }
     }
 
-    public boolean accept(String bidId, AdOfferEvent offer, Instant deadline, boolean confirmationRequired) {
+    public AsyncTask<Boolean> accept(String bidId, AdOfferEvent offer, Instant deadline, boolean confirmationRequired) {
         return accept(bidId, offer, deadline, confirmationRequired, null);
     }
 
-    public boolean accept(
+    public AsyncTask<Boolean> accept(
+        String bidId,
+        AdOfferEvent offer,
+        Instant deadline,
+        boolean confirmationRequired,
+        String payoutAddress
+    ) {
+        // A penalty lookup can complete on the VStore queue. Return from its callback
+        // before waiting for a journal write on that same queue.
+        return callbacks.run(() -> recordOffer(bidId, offer, deadline, confirmationRequired, payoutAddress));
+    }
+
+    private boolean recordOffer(
         String bidId,
         AdOfferEvent offer,
         Instant deadline,
@@ -113,7 +125,12 @@ public final class ClickConfirmationStore implements AutoCloseable {
             entry.put("confirmed", !confirmationRequired);
             entry.put("status", "waiting");
             entries.put(offer.getId(), entry);
-            commit();
+            try {
+                commit();
+            } catch (RuntimeException error) {
+                entries.remove(offer.getId());
+                throw error;
+            }
             return true;
         } finally {
             lock.add(Boolean.TRUE);

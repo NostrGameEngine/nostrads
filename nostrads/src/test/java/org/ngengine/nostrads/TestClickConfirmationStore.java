@@ -40,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.Test;
 import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.signer.NostrKeyPairSigner;
@@ -47,6 +48,7 @@ import org.ngengine.nostrads.client.services.delegate.ClickConfirmationStore;
 import org.ngengine.nostrads.protocol.negotiation.AdOfferEvent;
 import org.ngengine.nostrads.protocol.negotiation.AdPaymentRequestEvent;
 import org.ngengine.platform.AsyncTask;
+import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.VStore;
 
 public class TestClickConfirmationStore {
@@ -86,10 +88,51 @@ public class TestClickConfirmationStore {
     }
 
     @Test(timeout = 10000)
+    public void recordsOfferAfterPenaltyLookupOnTheSameStorageQueue() throws Exception {
+        NGEPlatform platform = NGEPlatform.get();
+        VStore disk = platform.getDataStore("unit-tests-clicks-" + System.nanoTime(), "clicks");
+        try (ClickConfirmationStore store = new ClickConfirmationStore(disk)) {
+            AdOfferEvent offer = offer();
+            CountDownLatch started = new CountDownLatch(1);
+            AtomicReference<Consumer<Integer>> finishLookup = new AtomicReference<>();
+            AsyncTask<Integer> lookup = platform
+                .getVStoreQueue()
+                .enqueue((resolve, reject) -> {
+                    finishLookup.set(resolve);
+                    started.countDown();
+                });
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            AsyncTask<Boolean> acceptance = lookup.compose(penalty ->
+                store.accept(BID, offer, Instant.now().plusSeconds(60), true)
+            );
+            // Resolve only after registering the continuation, just like an asynchronous disk read.
+            Thread.ofVirtual().start(() -> finishLookup.get().accept(0));
+            assertTrue(acceptance.await());
+            try (ClickConfirmationStore reopened = new ClickConfirmationStore(disk)) {
+                reopened.requireActive(BID, offer.getId());
+            }
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void failedOfferWriteDoesNotReserveTheOffer() throws Exception {
+        MemoryStore disk = new MemoryStore();
+        try (ClickConfirmationStore store = new ClickConfirmationStore(disk)) {
+            AdOfferEvent offer = offer();
+            Instant deadline = Instant.now().plusSeconds(60);
+            disk.fail.set(true);
+            assertThrows(Exception.class, () -> store.accept(BID, offer, deadline, true).await());
+            assertTrue(store.recoverable().isEmpty());
+            disk.fail.set(false);
+            assertTrue(store.accept(BID, offer, deadline, true).await());
+        }
+    }
+
+    @Test(timeout = 10000)
     public void waitsForConfirmationAndClaimsOnlyOnce() throws Exception {
         ClickConfirmationStore store = new ClickConfirmationStore(null);
         AdOfferEvent offer = offer();
-        assertTrue(store.accept(BID, offer, Instant.now().plusSeconds(60), true));
+        assertTrue(store.accept(BID, offer, Instant.now().plusSeconds(60), true).await());
         CountDownLatch authorized = new CountDownLatch(1);
         AtomicInteger claims = new AtomicInteger();
         AsyncTask<Void> payment = store.awaitPayment(BID, offer.getId(), request(offer));
@@ -104,7 +147,7 @@ public class TestClickConfirmationStore {
         for (int i = 0; i < 10; i++) store.confirm(BID, offer.getId());
         assertEquals(1, claims.get());
         assertTrue(store.recoverable().isEmpty());
-        assertFalse(store.accept(BID, offer, Instant.now().plusSeconds(60), true));
+        assertFalse(store.accept(BID, offer, Instant.now().plusSeconds(60), true).await());
         AdPaymentRequestEvent duplicate = request(offer);
         assertThrows(Exception.class, () -> store.awaitPayment(BID, offer.getId(), duplicate).await());
     }
@@ -113,7 +156,7 @@ public class TestClickConfirmationStore {
     public void acceptsConfirmationBeforePaymentRequest() throws Exception {
         ClickConfirmationStore store = new ClickConfirmationStore(null);
         AdOfferEvent offer = offer();
-        store.accept(BID, offer, Instant.now().plusSeconds(60), true);
+        store.accept(BID, offer, Instant.now().plusSeconds(60), true).await();
         store.confirm(BID, offer.getId());
         assertEquals(1, store.recoverable().size());
         store.awaitPayment(BID, offer.getId(), request(offer)).await();
@@ -126,7 +169,7 @@ public class TestClickConfirmationStore {
         ClickConfirmationStore first = new ClickConfirmationStore(disk);
         AdOfferEvent offer = offer();
         Instant deadline = Instant.now().plusSeconds(60);
-        first.accept(BID, offer, deadline, true);
+        first.accept(BID, offer, deadline, true).await();
         first.awaitPayment(BID, offer.getId(), request(offer));
         ClickConfirmationStore restored = new ClickConfirmationStore(disk);
         Map<String, Object> saved = restored.recoverable().get(0);
@@ -142,10 +185,10 @@ public class TestClickConfirmationStore {
     public void expiredWrongCampaignAndCancelledOffersCannotBeConfirmed() throws Exception {
         ClickConfirmationStore store = new ClickConfirmationStore(null);
         AdOfferEvent offer = offer();
-        store.accept(BID, offer, Instant.now().minusSeconds(1), true);
+        store.accept(BID, offer, Instant.now().minusSeconds(1), true).await();
         assertThrows(IllegalArgumentException.class, () -> store.confirm(BID, offer.getId()));
         AdOfferEvent other = offer();
-        store.accept(BID, other, Instant.now().plusSeconds(60), true);
+        store.accept(BID, other, Instant.now().plusSeconds(60), true).await();
         assertThrows(IllegalArgumentException.class, () -> store.confirm("b".repeat(64), other.getId()));
         store.finish(other.getId(), "closed");
         assertThrows(IllegalArgumentException.class, () -> store.confirm(BID, other.getId()));
@@ -156,7 +199,7 @@ public class TestClickConfirmationStore {
         MemoryStore disk = new MemoryStore();
         ClickConfirmationStore store = new ClickConfirmationStore(disk);
         AdOfferEvent offer = offer();
-        store.accept(BID, offer, Instant.now().plusSeconds(60), true);
+        store.accept(BID, offer, Instant.now().plusSeconds(60), true).await();
         CountDownLatch authorized = new CountDownLatch(1);
         AsyncTask<Void> payment = store.awaitPayment(BID, offer.getId(), request(offer));
         payment.then(ignored -> {
@@ -175,7 +218,7 @@ public class TestClickConfirmationStore {
     public void unverifiedCampaignStillRequiresPaymentRequest() throws Exception {
         ClickConfirmationStore store = new ClickConfirmationStore(null);
         AdOfferEvent offer = offer();
-        store.accept(BID, offer, Instant.now().plusSeconds(60), false);
+        store.accept(BID, offer, Instant.now().plusSeconds(60), false).await();
         assertEquals(1, store.recoverable().size());
         store.awaitPayment(BID, offer.getId(), request(offer)).await();
         assertTrue(store.recoverable().isEmpty());
@@ -185,7 +228,7 @@ public class TestClickConfirmationStore {
     public void recordingConfirmationDoesNotWaitForThePayoutCallback() throws Exception {
         try (ClickConfirmationStore store = new ClickConfirmationStore(null)) {
             AdOfferEvent offer = offer();
-            store.accept(BID, offer, Instant.now().plusSeconds(60), true);
+            store.accept(BID, offer, Instant.now().plusSeconds(60), true).await();
             CountDownLatch started = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
             CountDownLatch confirmed = new CountDownLatch(1);
@@ -217,7 +260,7 @@ public class TestClickConfirmationStore {
         MemoryStore disk = new MemoryStore();
         try (ClickConfirmationStore store = new ClickConfirmationStore(disk)) {
             AdOfferEvent offer = offer();
-            store.accept(BID, offer, Instant.now().plusSeconds(60), true);
+            store.accept(BID, offer, Instant.now().plusSeconds(60), true).await();
             AsyncTask<Void> payment = store.awaitPayment(BID, offer.getId(), request(offer));
             disk.failAt.set(disk.writes.get() + 2);
             assertThrows(IllegalStateException.class, () -> store.confirm(BID, offer.getId()));

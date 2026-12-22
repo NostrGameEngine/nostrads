@@ -643,27 +643,28 @@ public class DelegateService extends AbstractAdService {
                                                     }
 
                                                     logger.info("Accepting offer: " + offer.getId());
-                                                    // Install the handler before publishing the acceptance: a relay may
-                                                    // deliver a counterparty reply before it acknowledges our publish.
-                                                    if (
-                                                        !clickConfirmations.accept(
+                                                    return clickConfirmations
+                                                        .accept(
                                                             bidId,
                                                             offer,
                                                             neg.getDeadline(),
                                                             bidEvent.requiresClickConfirmation(),
                                                             lnurl.toBech32()
                                                         )
-                                                    ) {
-                                                        neg.close();
-                                                        return AsyncTask.completed(null);
-                                                    }
-                                                    configurePaymentGate(neg, offer);
-                                                    registerNegotiation(neg, offer.getPubkey());
-                                                    return neg
-                                                        .acceptOffer(offer)
-                                                        .then(ignored -> {
-                                                            neg.markAccepted();
-                                                            return null;
+                                                        .compose(recorded -> {
+                                                            if (!recorded || !isActiveBid(b)) {
+                                                                neg.close();
+                                                                return AsyncTask.completed(null);
+                                                            }
+                                                            // A fast reply may arrive before the publish acknowledgement.
+                                                            configurePaymentGate(neg, offer);
+                                                            registerNegotiation(neg, offer.getPubkey());
+                                                            return neg
+                                                                .acceptOffer(offer)
+                                                                .then(ignored -> {
+                                                                    neg.markAccepted();
+                                                                    return null;
+                                                                });
                                                         });
                                                 } else {
                                                     logger.info(
