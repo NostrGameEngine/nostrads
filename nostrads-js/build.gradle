@@ -39,6 +39,14 @@ task prepareWebsiteEmbed(type: Exec) {
     commandLine 'node', 'scripts/prepare-embed.mjs'
 }
 
+task buildDocs(type: Exec) {
+    dependsOn npmInstall, prepareWebsiteEmbed
+    inputs.files(fileTree('docs'), 'scripts/build-docs.mjs', '../NIP-AD.md', 'src/embed-integrity.json', 'package-lock.json')
+    outputs.dir 'src/docs'
+    commandLine 'node', 'scripts/build-docs.mjs'
+}
+packJsClient.dependsOn buildDocs
+
 task vendorQrDependencies(type: Copy) {
     dependsOn npmInstall
     from('node_modules/qrcode-generator/dist') { include 'qrcode.mjs' }

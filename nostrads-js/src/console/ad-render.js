@@ -139,14 +139,28 @@ function render(
         el.style.backgroundPosition = "center";
         el.style.cursor = "pointer";
 
+        let imageSource = safePayload;
         const image = new Image();
         image.referrerPolicy = "no-referrer";
         image.onload = () => {
-            el.style.backgroundImage = `url("${safePayload}")`;
+            el.style.backgroundImage = `url("${imageSource}")`;
             markRendered();
         };
         image.onerror = () => errorCallback("Ad image failed to load");
-        image.src = safePayload;
+        if (options.verifyImage) {
+            const controller = new AbortController();
+            disposer.push(() => controller.abort());
+            verifiedImage(safePayload, mimeType, controller.signal).then(blob => {
+                if (!active) return;
+                imageSource = URL.createObjectURL(blob);
+                disposer.push(() => URL.revokeObjectURL(imageSource));
+                image.src = imageSource;
+            }).catch(() => {
+                if (active) errorCallback("Could not verify the moderated image");
+            });
+        } else {
+            image.src = safePayload;
+        }
         disposer.push(() => {
             image.onload = null;
             image.onerror = null;
@@ -237,3 +251,14 @@ export default {
     render,
     renderEvent
 };
+
+// Render the exact bytes reviewed by the moderator, even if the host later replaces the file.
+async function verifiedImage(url, mime, signal) {
+    const hash = new URL(url).pathname.match(/\/([0-9a-f]{64})(?:\.[a-z0-9]+)?$/i)?.[1];
+    if (!hash) throw new Error("Missing image digest");
+    const bytes = hash.match(/../g).map(pair => parseInt(pair, 16));
+    const integrity = "sha256-" + btoa(String.fromCharCode(...bytes));
+    const response = await fetch(url, {integrity, signal, credentials: "omit", referrerPolicy: "no-referrer"});
+    if (!response.ok) throw new Error("Image unavailable");
+    return new Blob([await response.arrayBuffer()], {type: mime});
+}

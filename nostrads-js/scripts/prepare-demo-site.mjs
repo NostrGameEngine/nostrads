@@ -18,7 +18,7 @@ export async function prepareDemoSite(root, previousConfig, commit) {
         const html = await readFile(path, 'utf8');
         const versioned = html.replace(/\b(src|href)="((?!https?:)[^"?]+\.(?:js|css))(?:\?v=[0-9a-f]{40})?"/g,
             (_, attribute, url) => `${attribute}="${url}?v=${commit}"`);
-        await writeFile(path, versioned);
+        await writeFile(path, versioned.replace('href="../docs/"', 'href="https://nostr-ads.ngengine.org/docs/"'));
     }
     // Keep the console and its shared styles and branding in the Pages artifact.
     const consoleAssets = new Set(['console', 'imgs', 'theme.css', 'nostr-ads.css']);

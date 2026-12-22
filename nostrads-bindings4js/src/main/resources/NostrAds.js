@@ -114,7 +114,9 @@ const newDisplayClient = function (relays, auth, onInvalidatedAd) {
         },
         loadAd: async (adspaceInput, onShow) => {        
             return new Promise((resolve, reject) => {
-                ads.loadAd(adspaceInput, (id ,bid,confirm,cancel)=>{
+                // TeaVM converts JS arrays before entering Java. An omitted array must be null.
+                const input = {...adspaceInput, moderatorRules: adspaceInput.moderatorRules ?? null};
+                ads.loadAd(input, (id ,bid,confirm,cancel)=>{
                     return onShow(id,bid,confirm,cancel);
                 }, (msg)=>{
                     resolve();

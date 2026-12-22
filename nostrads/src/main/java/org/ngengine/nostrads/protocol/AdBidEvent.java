@@ -182,6 +182,20 @@ public class AdBidEvent extends AdEvent {
         return categories;
     }
 
+    /**
+     * Compare the signed category IDs directly. The display client may use
+     * a different taxonomy snapshot or have no local taxonomy file.
+     */
+    public boolean matchesAnyCategory(List<AdTaxonomy.Term> categories) {
+        for (TagValue tag : getTag("t")) {
+            String id = tag.get(0);
+            for (AdTaxonomy.Term category : categories) {
+                if (category.id().equals(id)) return true;
+            }
+        }
+        return false;
+    }
+
     @Nullable
     public List<String> getLanguages() {
         List<String> langs = null;

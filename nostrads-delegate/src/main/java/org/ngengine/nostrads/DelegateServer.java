@@ -54,6 +54,7 @@ import org.ngengine.lnurl.LnAddress;
 import org.ngengine.nostr4j.NostrRelay;
 import org.ngengine.nostr4j.keypair.NostrKeyPair;
 import org.ngengine.nostr4j.keypair.NostrPrivateKey;
+import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostr4j.nip01.Nip01;
 import org.ngengine.nostr4j.nip01.Nip01UserMetadata;
 import org.ngengine.nostr4j.signer.NostrKeyPairSigner;
@@ -61,6 +62,7 @@ import org.ngengine.nostrads.client.negotiation.DelegateNegotiationHandler;
 import org.ngengine.nostrads.client.services.PenaltyStorage;
 import org.ngengine.nostrads.client.services.delegate.DelegateService;
 import org.ngengine.nostrads.client.services.delegate.Tracker;
+import org.ngengine.nostrads.client.services.display.ModerationLabels;
 import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.AdProfileMetadata;
 import org.ngengine.nostrads.protocol.negotiation.AdOfferEvent;
@@ -169,6 +171,12 @@ public class DelegateServer {
                 });
         };
 
+        VerifiedNostrPool pool = new VerifiedNostrPool();
+        Function<AdBidEvent, AsyncTask<Boolean>> moderation = moderationFilter(
+            pool,
+            (String) config.get("moderatorKey"),
+            (List<String>) config.get("moderatorRules")
+        );
         BiFunction<DelegateNegotiationHandler, AdOfferEvent, AsyncTask<Boolean>> filterOffers = (negotiation, offer) -> {
             if (offerersBlacklist != null && offerersBlacklist.contains(offer.getPubkey().asHex())) {
                 return NGEPlatform
@@ -184,14 +192,10 @@ public class DelegateServer {
                         res.accept(false);
                     });
             }
-            return NGEPlatform
-                .get()
-                .wrapPromise((res, rej) -> {
-                    res.accept(true);
-                });
+            // Labels can arrive after the bid. Recheck before each acceptance.
+            return moderation.apply(negotiation.getBidEvent());
         };
 
-        VerifiedNostrPool pool = new VerifiedNostrPool();
         for (String relay : relays) {
             System.out.println("Connecting to relay: " + relay);
             pool.connectRelay(new NostrRelay(relay));
@@ -317,6 +321,21 @@ public class DelegateServer {
         System.out.println("");
         System.out.println("Connecting to relays: " + String.join(", ", relays));
         service.listen(Instant.now().minus(3650, ChronoUnit.DAYS)).await();
+    }
+
+    static Function<AdBidEvent, AsyncTask<Boolean>> moderationFilter(
+        VerifiedNostrPool pool,
+        String moderator,
+        List<String> rules
+    ) {
+        if (moderator == null && rules == null) return bid -> AsyncTask.completed(true);
+        if (moderator == null || rules == null) {
+            throw new IllegalArgumentException("Set both --moderator-key and --moderator-rule");
+        }
+        NostrPublicKey key = moderator.startsWith("npub1")
+            ? NostrPublicKey.fromBech32(moderator)
+            : NostrPublicKey.fromHex(moderator);
+        return ModerationLabels.filter(pool, key, rules);
     }
 
     private static String envName(String delegateId) {
@@ -462,6 +481,12 @@ public class DelegateServer {
                             config.put("maxCampaignsPerAdvertiser", maximum);
                             break;
                         }
+                    case "--moderator-key":
+                        config.put("moderatorKey", args[++i]);
+                        break;
+                    case "--moderator-rule":
+                        ((List<String>) config.computeIfAbsent("moderatorRules", r -> new ArrayList<String>())).add(args[++i]);
+                        break;
                     case "--relay":
                         {
                             List<String> relays = (List<String>) config.computeIfAbsent("relays", r -> new ArrayList<String>());
@@ -578,6 +603,8 @@ public class DelegateServer {
                         {
                             System.out.println("Usage: java -jar nostrads-delegate.jar [options]");
                             System.out.println("Options:");
+                            System.out.println("  --moderator-key <key>        Trusted label signer (npub or hex)");
+                            System.out.println("  --moderator-rule <ns=value>  Allowed label (repeatable)");
                             System.out.println("  --relay <url>                Add a relay URL to connect to");
                             System.out.println("  --key <private_key>          Set the private key for the delegate");
                             System.out.println(

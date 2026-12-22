@@ -14,6 +14,7 @@ nostrads-js/src/nostrads-worker.js
 nostrads-js/src/nostrads-client.js*
 nostrads-js/src/nostrads-worker.js*
 nostrads-js/src/embed-integrity.json
+nostrads-js/src/docs/
 trash
 
 

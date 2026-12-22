@@ -1,7 +1,7 @@
 # Nostr Ads Network
 
 Decentralized advertising on top of nostr. 
-[draft NIP-AD](NIP-AD.md).
+[NIP-AD](NIP-AD.md) · [Integration guides](nostrads-js/docs/index.md)
 
 
 
@@ -72,8 +72,11 @@ Add this to your pages, make sure to replace `<your_path>` with the path to the 
         // auth: "<npriv>", 
         // priceSlot: "BTC1_000",
         // category: [],
+        // requireCategory: false,
         // languages: [],
         // advertisersWhitelist: []
+        // moderatorKey: "<moderator npub>",
+        // moderatorRules: ["example.spam=clear"],
         // mimeTypes: [],
         // Exact trusted Blossom/CDN origins allowed to serve image ads:
         allowedImageOrigins: ["https://blossom.primal.net", "https://blossom.band"]
@@ -107,22 +110,33 @@ By default leaving this unset will generate a new random private key for the use
 
 ##### `priceSlot: "BTC..."`
 
-the minimum price that the ad must pay to be displayed in the ad spaces. Must be chosen from this list: [Price Slot](NIP-AD.md#price-slot).
+The minimum price for a placement. Choose a [price slot](NIP-AD.md#formats-and-price-slots).
 This filters out low-paying ads. By default it is set to `BTC1_000`.
 
 ##### `category: [...]`
-a list of category ids to allow in the ad space. Must be chosen from this list: [Nostr Ads Taxonomy](https://ngengine.org/docs/nip-drafts/nostr-content-taxonomy/) *note: ids are set as strings*. Leave unset to allow all categories.
+Select [category IDs](nostrads-js/src/console/data/categories.json) as strings, for example `["150", "680"]`.
+By default a matching bid receives a ranking boost and other ads remain eligible.
+Set `requireCategory: true` with a nonempty selection to require at least one match.
 
 
 ##### `languages: [...]`
-a list of language codes to allow in the ad space (eg ["en","it"]). Must be chosen from this list: [ISO 639-1](https://en.wikipedia.org/wiki/List_of_ISO_639-1_codes). Leave unset to allow all languages.
+Select [language codes](nostrads-js/src/console/data/languages.json), for example `["en", "it"]`.
+An ad must match at least one selected language. Leave unset to allow all languages.
 
 
 ##### `advertisersWhitelist: [...]`
 list of npubs of advertisers that are allowed to display ads, this can be used to effectively implement adblocking logic. Leave unset to allow all advertisers.
 
+##### `moderatorKey: "<npub>"`
+
+Pair the trusted key with `moderatorRules`, for example
+`["example.spam=clear", "example.rating=general", "example.rating=teen"]`.
+[Moderation](NIP-AD.md#optional-moderation-labels) is off by default. When enabled,
+every namespace needs a signed label for this exact bid ID. Either rating in this example qualifies.
+Configure the delegate independently with `--moderator-key` and repeated `--moderator-rule namespace=value` arguments.
+
 ##### `mimeTypes: [...]`
-a list of mime types to allow in the ad space,   Must be chosen from this list: [Mime Types](NIP-AD.md#mime-type). Leave unset to allow all mime types.
+A list of [MIME types](NIP-AD.md#bid-tags) to allow in the ad space. Leave unset to allow all MIME types.
 
 
 > [!TIP]
@@ -144,7 +158,7 @@ To define an ad space you can use this html snippet:
 
 
 
-`width: 250px; height: 250px;` are valid dimensions for the ad chosen from this list: [Ad size and Aspect ratio](NIP-AD.md#ad-size-and-aspect-ratio).
+Choose [dimensions and aspect ratio](NIP-AD.md#formats-and-price-slots) to fit your placement.
 
 
 > [!TIP]
@@ -159,6 +173,8 @@ You can configure the ad space with attributes on the element:
 - category
 - languages
 - advertisersWhitelist
+- moderatorKey
+- moderatorRules
 
 They are the same attributes set in the [Initialization](#initialization) phase and they will override the values for a specific ad space. The only difference is that arrays are set as comma-separated strings, eg. `languages="en,it"`.
 

@@ -54,6 +54,7 @@ public class Adspace {
     private final AdPriceSlot priceSlot;
 
     private List<AdTaxonomy.Term> categories;
+    private boolean requireCategory;
     private List<NostrPublicKey> advertisersWhitelist;
     private List<String> languages;
 
@@ -94,6 +95,9 @@ public class Adspace {
             filter.withLanguages(langs.toArray(new String[0]));
         }
 
+        if (isCategoryRequired()) {
+            filter.withCategories(categories.toArray(new AdTaxonomy.Term[0]));
+        }
         filter.withMimeTypes(getMimeTypes().toArray(new AdMimeType[0]));
         return filter;
     }
@@ -126,6 +130,8 @@ public class Adspace {
             priceSlot +
             ", categories=" +
             categories +
+            ", requireCategory=" +
+            requireCategory +
             ", advertisersWhitelist=" +
             advertisersWhitelist +
             ", languages=" +
@@ -144,6 +150,7 @@ public class Adspace {
         if (!userKey.equals(adspace.userKey)) return false;
         if (!mimetypes.equals(adspace.mimetypes)) return false;
         if (!priceSlot.equals(adspace.priceSlot)) return false;
+        if (requireCategory != adspace.requireCategory) return false;
         if (categories != null ? !categories.equals(adspace.categories) : adspace.categories != null) return false;
         if (languages != null ? !languages.equals(adspace.languages) : adspace.languages != null) return false;
         if (
@@ -163,6 +170,7 @@ public class Adspace {
         result = 31 * result + mimetypes.hashCode();
         result = 31 * result + priceSlot.hashCode();
         result = 31 * result + (categories != null ? categories.hashCode() : 0);
+        result = 31 * result + Boolean.hashCode(requireCategory);
         result = 31 * result + (advertisersWhitelist != null ? advertisersWhitelist.hashCode() : 0);
         result = 31 * result + (languages != null ? languages.hashCode() : 0);
 
@@ -172,6 +180,19 @@ public class Adspace {
     @Nullable
     public List<AdTaxonomy.Term> getCategories() {
         return categories;
+    }
+
+    /**
+     * By default selected categories improve the bid's rank. When required,
+     * a bid must carry at least one of the selected category IDs.
+     * An empty selection leaves the placement unrestricted.
+     */
+    public void setRequireCategory(boolean requireCategory) {
+        this.requireCategory = requireCategory;
+    }
+
+    public boolean isCategoryRequired() {
+        return requireCategory && categories != null && !categories.isEmpty();
     }
 
     @Nonnull
@@ -190,6 +211,7 @@ public class Adspace {
     }
 
     public Adspace withCategory(@Nonnull AdTaxonomy.Term category) {
+        if (category == null) throw new IllegalArgumentException("Unknown ad category");
         if (categories == null) {
             categories = new ArrayList<>();
         }

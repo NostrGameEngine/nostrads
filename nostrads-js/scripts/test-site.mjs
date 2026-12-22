@@ -1,18 +1,44 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { moduleRoot } from './browser-runtime.mjs';
 import { testGetStarted } from './test-get-started.mjs';
 
+async function testDocumentation(runtime, page) {
+    const root = runtime.base + '/src/docs/';
+    const manifest = JSON.parse(await readFile(resolve(moduleRoot, 'src/embed-integrity.json'), 'utf8'));
+    const spec = await readFile(resolve(moduleRoot, '../NIP-AD.md'), 'utf8');
+    assert.equal(await (await fetch(root + 'protocol.md')).text(), spec);
+    await page.goto(root);
+    const chapters = await page.locator('#chapters a').evaluateAll(nodes => nodes.map(a => a.href));
+    for (const chapter of chapters) {
+        assert((await page.goto(chapter)).ok(), chapter);
+        assert.equal(await page.locator('article h1').count(), 1);
+        for (const width of [1366, 320]) {
+            await page.setViewportSize({width, height: 900});
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), chapter);
+        }
+        if (chapter.endsWith('/web.html')) {
+            const snippet = await page.locator('code.language-html').first().textContent();
+            assert(snippet.includes(manifest.file) && snippet.includes(manifest.integrity));
+        }
+        if (chapter.endsWith('/java.html')) {
+            assert(await page.locator('.language-java .hljs-keyword').count() > 0);
+            assert.doesNotMatch(await page.locator('article').textContent(), /includeBuild|import org\./);
+        }
+    }
+}
+
 export async function testSite(runtime, page) {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const config = JSON.parse(await readFile(resolve(moduleRoot, 'src/demo/network.json'), 'utf8'));
-    const imageUrl = config.imageOrigins[0] + '/' + 'a'.repeat(64) + '.png';
-    const image = await readFile(resolve(moduleRoot, 'browser-tests/test-image.svg'));
+    const image = await readFile(resolve(moduleRoot, 'src/imgs/mark.png'));
+    const imageUrl = config.imageOrigins[0] + '/' + createHash('sha256').update(image).digest('hex') + '.png';
     await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) =>
         route.request().url() === imageUrl
-            ? route.fulfill({ contentType: 'image/svg+xml', body: image })
+            ? route.fulfill({ contentType: 'image/png', headers: {'Access-Control-Allow-Origin': '*'}, body: image })
             : route.abort()
     );
     // Keep the real bundled client, its worker bridge and renderer. Substitute only
@@ -305,6 +331,7 @@ export async function testSite(runtime, page) {
         );
         await page.screenshot({ path: resolve(qaDir, `console-form-${width}.png`), fullPage: true });
     }
+    await testDocumentation(runtime, page);
     assert.equal(errors.length, 0, errors.join('\n'));
     console.log(`Screenshots (offline fixtures): ${qaDir}`);
 }

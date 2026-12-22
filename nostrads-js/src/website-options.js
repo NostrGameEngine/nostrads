@@ -9,6 +9,14 @@ export function isAppKey(value) {
     return /^(npub1[023456789acdefghjklmnpqrstuvwxyz]{58}|[0-9a-f]{64})$/.test(value);
 }
 
+export function isAdLanguage(code) {
+    return /^[a-z]{2,3}(?:_[A-Za-z0-9]{2,4})?$/.test(code);
+}
+
+export function isAdCategory(id) {
+    return /^[a-zA-Z0-9]{1,16}$/.test(id);
+}
+
 export async function websiteOptions(network = 'production') {
     if (!['production', 'demo'].includes(network)) throw new Error('Invalid ad network');
     const response = await fetch(new URL('./console/config.json', import.meta.url));

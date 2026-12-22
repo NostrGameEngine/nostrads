@@ -1,559 +1,192 @@
-# NIP-AD: Decentralized Advertising Protocol
+# NIP-AD · Advertising on Nostr
 
+NIP-AD lets an application offer ad space and receive Lightning payments for clicks. Advertisers publish signed bids. A delegate accepts offers and pays the application on the advertiser's behalf. Each publisher chooses which bids to consider.
 
+## How a click is paid
 
-`draft` `optional` `author:riccardobl`
+1. An **advertiser** signs one [bid](#bidding-event) per creative. The public bid identifies its delegate. Private wallet permissions go inside the encrypted delegation payload.
+2. An **offerer** finds a bid that fits the placement, applies any [moderation rules](#optional-moderation-labels) and sends the delegate an encrypted offer. The `y` tag identifies the application that should receive payment.
+3. The **delegate** checks the bid, targeting, eligibility and limits. It accepts the offer for a bounded time or declines it. The offerer displays the ad only after acceptance.
+4. A click opens the advertiser's website directly. The offerer sends a `payment_request`. For bids requiring [click confirmation](#destination-server-click-confirmation), the website independently authenticates the visit to the delegate.
+5. The delegate checks the budget, pays the application's Lightning address and sends a payout notice. An expired or cancelled offer cannot be paid.
 
-This alpha revision supports click payments only. The `k` tag MUST be `click`; other values MUST be rejected.
+Only a click can trigger a payment request. Rendering an ad, scrolling past it, focusing it or waiting for a timer MUST NOT trigger payment.
 
+| Kind | Purpose | Author |
+| --- | --- | --- |
+| 0 | Profile and service capabilities | Account owner |
+| 30100 | Addressable bid | Advertiser |
+| 30101 | Addressable, encrypted negotiation | Offerer or delegate |
+| 5 | Request to delete a bid | Advertiser |
 
----
-
-## High-level Overview
-
-This NIP defines a standard protocol for coordinating interactions in a decentralized advertising ecosystem built on Nostr.
-
-The ecosystem involves four main roles:
-
-* **Application**: A passive entity that serves as the ad placement target. It does not participate in negotiations directly but represents the environment (website, app, or codebase) where ads are shown. Applications also act as the recipient of payouts for completed ad actions.
-* **Advertiser**: The entity that wants to promote a product, service, or brand. Advertisers create bids and fund ad placements.
-* **Delegate**: A service that manages negotiations and executes payments on behalf of the advertiser. Delegates handle the interaction with offerers and enforce the campaign’s rules.
-* **Offerer**: A user of an application who is presented with ads as part of their interaction with the app. Offerers engage in negotiations with the delegate and carry out the display of ads.
-
-All communication flows between the **Offerer** and the **Delegate**, but always in relation to a bid originally created by an **Advertiser**. The advertiser entrusts the **Delegate** with managing the ad campaign, while the **Application** provides the context and the payout address.
-
-
-### Advertiser’s workflow
-
-Advertisers are entities (individuals, companies, or organizations) that want to promote a product, service, or brand.
-
-They interact with two main components:
-
-* A **Client**, which facilitates ads creation and submission of bids.
-* A **Delegate Service**, which negotiates deals and manages payments for ad placements on behalf of the advertiser.
-
-The workflow looks like this:
-
-1. The **Advertiser** publishes a [Bidding Event](#bidding-event), tagging it with the public key of the chosen **Delegate Service**.
-2. The **Delegate Service** picks up the event and decides whether to handle it or ignore it.
-3. For each bid it manages, the **Delegate Service** processes incoming [Offers](#making-an-offer), handles the [Negotiation](#negotiation-events-overview), and pays the **Applications** once the ad action is successfully completed.
-
-*Advertisers can rely on third-party delegate services, or they may choose to run their own for maximum control and decentralization.*
-
-*The delegate may charge a service fee. Its public profile advertises the fee as described in [Delegate profiles and fees](#delegate-profiles-and-fees); collection and contractual terms remain specific to the implementation.*
-
-### Application
-
-An **Application** is any digital environment where ads can be shown.
-
-It is represented by a unique Nostr public key and can be:
-
-* A website
-* A mobile app
-* A game
-* The user itself
-
-etc...
-
-**Delegates** pay **Applications** for bids that are successfully fulfilled by **Offerers**.
-
-To accept payments, each application must have a published NIP-01 metadata event containing a `lud16` or `lud06` field with its payment address.
-
-
-
-
-### Offerer’s workflow
-
-
-
-An **Offerer** is a user of an application that can display ads in exchanges of payments made to the application `lud16` or `lud06` address.
-
-When users interact with the application, they automatically trigger its **discovery logic**, which searches for relevant bids. The specifics of this filtering are implementation-dependent, but common strategies include:
-
-* Subscribing to relays with filters that match the application’s current context (e.g., page content, session type).
-* Taking into account user preferences, such as interests or blocked advertisers.
-* Applying additional application-specific rules.
-
-Once a suitable **Bid** is identified, the **Offerer** initiates a negotiation with the bid’s **Delegate** using [Negotiation Events](#negotiation-events-overview). To preserve privacy, these events are signed with *ephemeral, anonymous private keys* generated by the application itself. These keys are short-lived (e.g., refreshed at each app launch or per session), ensuring that individual offers cannot be trivially linked back to the user.
-
-
-
-The **Offerer’s workflow** is:
-
-1. When a relevant bid is found, a random private key is generated. This key will be used to sign every event sent by the **Offerer**.
-2. An [Offer Event](#making-an-offer), tagged with the application’s pubkey, is sent to the **Delegate** specified in the bid.
-3. The **Delegate** reviews the offer and either:
-
-    - Accepts it with an [Accept Offer Event](#accepting-an-offer).
-    - Rejects it with a [Bailing Event](#bailing-or-cancelling-an-offer).
-
-4. If accepted, the **Offerer** must display the ad and, once the destination link is clicked, send a [Payment Request Event](#requesting-a-payment) to the **Delegate**.
-5. The **Delegate** may verify the action (e.g., by tracking if the link was followed) and pay the application’s designated payment `lud16`/`lud06` address.
-6. The **Delegate** then publishes a [Payout Event](#payout-event) and the negotiation is considered complete.
-
-At any time, either party can [Bail](#bailing-or-cancelling-an-offer) out of the negotiation with a reason.
-To reduce fraud or abuse, participants may impose a [Proof-of-Work penalty](#punishments-and-due-diligence) if the other party is suspected of cheating or misbehaving.
-
-
+All events follow [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md). Receivers MUST authenticate IDs and signatures before using an event. Examples abbreviate event IDs, keys and signatures. Amounts are integer millisatoshis (1,000 msats = 1 sat). Timestamps are Unix seconds.
 
 ## Profile discovery
 
-Advertisers and delegates use NIP-01 metadata events (`kind:0`) for their public profiles. To be discoverable by role, a profile MUST include the corresponding indexed `t` tag:
+A discoverable delegate signs a kind 0 event with `["t","nip-ad:delegate"]`. Advertisers can use `["t","nip-ad:advertiser"]`. An account MAY announce both roles. Profile updates MUST preserve other active roles, unrelated fields and tags.
 
-* `["t", "nip-ad:advertiser"]` identifies an advertiser.
-* `["t", "nip-ad:delegate"]` identifies a delegate service.
-
-A profile MAY advertise both roles. Profile updates MUST retain any roles the account continues to offer, together with unrelated metadata and tags. These markers do not change bidding or negotiation events; a known delegate public key remains usable without discovery.
-
-Clients discover delegates with the following relay filter:
+Query the relays for delegate profiles with this filter.
 
 ```json
-{"kinds": [0], "#t": ["nip-ad:delegate"], "limit": 100}
+{"kinds":[0],"#t":["nip-ad:delegate"],"limit":100}
 ```
 
-Clients MUST authenticate event IDs and signatures, retain the latest profile per public key according to NIP-01 replaceable-event rules, and treat public names and descriptions as untrusted text. A role marker announces a service; it does not prove availability or trustworthiness. A client MAY maintain its own approved public-key list. A profile cannot grant itself a verified badge.
+Keep the latest valid profile per public key under NIP-01 replacement rules. A role tag advertises a service. Clients decide which keys they trust and render names and descriptions as plain text. An advertiser MAY enter a delegate key directly.
 
 ### Delegate profiles and fees
 
-A discoverable delegate MUST publish a human-readable `name` or `display_name` and a short `about` description. It SHOULD publish a `website` and MAY publish a `picture`. The delegate SHOULD publish this profile when starting, and update it when its public details or fees change.
-
-The `nostrads:fees` metadata field describes the delegate's service fee as a string `min_msats:rate:max_msats`. The `rate` is a fraction between `0` and `1`: `0.02` means **2%**, not 0.02%. Minimum and maximum fees are non-negative integer millisatoshis, with the maximum at least the minimum. Decimal encoding MUST be locale-independent and use `.`. For each paid action, the service fee is the bid amount multiplied by `rate`, rounded down to integer millisatoshis and clamped between the minimum and maximum. A delegate that charges no service fee SHOULD explicitly publish `0:0:0`; an absent field means the fee is not advertised.
+The delegate MUST sign the profile with the same key named in the bid's `D` tag. It SHOULD publish at startup and when its fees or services change. The following NIP-01 example advertises website confirmation. The `content` field is a JSON string.
 
 ```json
 {
+  "id": "<event ID>",
+  "pubkey": "<delegate public key>",
+  "created_at": 1770000000,
   "kind": 0,
   "tags": [["t", "nip-ad:delegate"]],
-  "content": "{\"name\":\"Example Delegate\",\"display_name\":\"Example Delegate\",\"about\":\"Manages advertising campaigns and Lightning payouts.\",\"website\":\"https://example.com\",\"nostrads:fees\":\"2000:0.02:10000\"}"
+  "content": "{\"name\":\"Example Delegate\",\"about\":\"Handles ad offers and Lightning payouts.\",\"website\":\"https://delegate.example.org\",\"nostrads:fees\":\"2000:0.02:10000\",\"nostrads:click_confirmation\":{\"url\":\"https://delegate.example.org/confirm\"}}",
+  "sig": "<signature>"
 }
 ```
 
-The profile MUST be signed by the delegate key that accepts campaign delegation. NWC connection secrets MUST NOT appear in public profile metadata; they belong in the encrypted delegation payload.
+| Field in decoded content | Meaning |
+| --- | --- |
+| `name` or `display_name`, `about` | Required display name and short service description. |
+| `website`, `picture` | Optional public links. |
+| `nostrads:fees` | Service fee in the form `min_msats:rate:max_msats`. Use `0:0:0` for free service. Absence means the fee is unknown. |
+| `nostrads:click_confirmation.url` | Optional HTTPS endpoint. Omit the entire capability if disabled. |
+
+The fee is `floor(bid × rate)` clamped between the nonnegative minimum and maximum. The rate is a decimal fraction from 0 to 1. In this example the delegate charges 2% with a minimum of 2 sats and a maximum of 10 sats. A delegate MUST NOT include wallet connections or confirmation secrets in its public profile.
 
 ## Bidding Event
 
-A replaceable event (`kind:30100`) where an advertiser bids for ad placement.
+A kind 30100 event describes one creative. Its address consists of the author, kind and `d` tag. Replacing it creates a new event ID. The following example shows the public fields of a text ad.
 
-```yaml
+```json
 {
   "kind": 30100,
-  "content": json({
-    "description": "<product description>",
-    "context": "<product context in natural language for semantic search>",
-    "payload": "<link or text for the ad>",
-    "link": "<link to open when the ad is interacted with>",
-    "call_to_action": "<text for the call to action>",
-    "bid": <amount in msats to pay per action>,
-    "hold_time": <time in seconds>,
-    "click_confirmation": <boolean, optional, defaults to false>,
-    "max_payouts": <maximum number of paid actions>,
-    "payout_reset_interval": <interval in seconds to reset the max_payouts count>,
-  }),
+  "content": "{\"description\":\"Explore the stars\",\"payload\":\"Book a lunar tour\",\"link\":\"https://example.org/tour?nostrads_offer=$OFFER_ID\",\"bid\":10000,\"max_routing_fee_msats\":1000,\"hold_time\":300,\"click_confirmation\":true,\"max_payouts\":20,\"payout_reset_interval\":86400}",
   "tags": [
-    ["k", "click"],
-    ["m", "<mime/type>"],
-    ["t", "<category>"],
-    // ["t", "<category2>"],
-    ["l", "<language>"],
-    // ["l", "<language2>"],
-    // ["p", "<offerer_pubkey>"],
-    // ["p", "<offerer2_pubkey>"],
-    // ["p", "<offerer3_pubkey...>"],
-    ["y", "<app_pubkey>"],
-    // ["y", "<app2_pubkey...>"],
-    ["d", "<ad id>"],
-    // ["campaign", "<campaign id>", "<public campaign name>"],
-    ["f", "<price slot>"],
-    ["s", "<size>"],
-    ["S", "<aspect ratio>"],
-    ["D", "<delegate pubkey>", "<payload>"],
-    ["expiration", "<timestamp>"],
-    // ["r", "wss://relay.tld"],
-    // ["r", "wss://relay2.tld"]
+    ["k", "click"], ["m", "text/plain"], ["l", "en"],
+    ["d", "lunar-tour-square"], ["f", "BTC10_000"],
+    ["s", "256x256"], ["S", "1:1"],
+    ["D", "<delegate public key>", "<NIP-44 ciphertext>"],
+    ["expiration", "1770604800"]
   ]
 }
 ```
 
-### Content Structure
+### Bid content
 
-* **description** (`required`): User‑facing product/service description.
-* **context** (`optional`): Natural‑language context for optional semantic matching (not displayed).
-* **payload** (`required`): Ad payload (text or image URL).
-* **link** (`required`): URL opened on interaction.
-* **call\_to\_action** (`optional`): Button/text prompt (e.g., “Buy now”). The offerer may choose to display this prompt as part of the ad, or omit it entirely. If not set, the offerer may apply a default call-to-action of their own choosing.
-* **bid** (`required`): The amount in msats the advertiser is willing to pay for a successful click (number).
-* **max_routing_fee_msats** (`optional`): Non-negative integer number of millisatoshis to reserve for the Lightning routing fee of each payment. The delegate reserves it separately for the publisher payout and, if applicable, its own fee payment. This is an estimate for budget accounting; the advertiser must configure any actual fee limit in the wallet. When the wallet reports `fees_paid`, the delegate settles the reservation to the reported amount, even if it exceeds the estimate. If the wallet does not report a fee, the reservation is retained. An absent value uses the delegate's configured default.
-* **click_confirmation** (`optional`): Boolean, default false. If true, both the offerer payment request and the authenticated destination-server confirmation are required. The encrypted `D` payload MUST contain a `confirmationSecret`.
-* **hold\_time** (`required`): Maximum lifetime of the accepted offer in seconds, including time to click, any required destination confirmation, and payment processing. It MUST be positive and no greater than 86400. The acceptance expiration fixes the deadline; restarts and callbacks MUST NOT extend it.
-* **max\_payouts** (`required`):  The maximum number of times an offerer can be paid for a successful action per ad. Payouts pause once this limit is reached and resume after the payout_reset_interval.
-* **payout_reset_interval** (`required`):  Time in seconds after which the max_payouts counter resets, allowing payouts to resume.
+| Field | Requirement |
+| --- | --- |
+| `description` | A human-readable description of the product or service. |
+| `payload` | Plain text or an HTTPS image URL matching the `m` tag. |
+| `link` | HTTPS destination opened on click. See [Tracking Clicks](#tracking-clicks). |
+| `bid` | Positive payout per click in msats. |
+| `hold_time` | Positive offer lifetime in seconds, up to 86,400. |
+| `max_payouts` | Maximum payments per bid per interval, from 1 to 10,000. |
+| `payout_reset_interval` | Positive reset interval in seconds, up to 30 days. |
+| `click_confirmation` | Optional boolean, false by default. When true the website must confirm the click. |
+| `max_routing_fee_msats` | Optional nonnegative routing reserve per outgoing payment. |
+| `context`, `call_to_action` | Optional context for matching and suggested button text. |
 
+### Bid tags
 
-### Tags
+| Tag | Meaning |
+| --- | --- |
+| `d` | Creative identifier unique to the advertiser. |
+| `k` | Always `click`. |
+| `m` | One of `text/plain`, `image/png`, `image/jpeg` or `image/gif`. |
+| `s`, `S` | Dimensions in pixels and aspect ratio. |
+| `f` | Price slot. The bid MUST cover at least the slot amount. |
+| `D` | Delegate public key and optional encrypted payload. |
+| `expiration` | Last valid time, at most 3,650 days after creation. |
+| `t` | Optional repeatable [category ID](https://github.com/NostrGameEngine/nostrads/blob/master/nostrads/src/main/resources/org/ngengine/nostrads/taxonomy/nostr-content-taxonomy.csv). |
+| `l` | Optional, repeatable language code such as `it`, `en` or `pt_BR`. A language filter matches the exact tag value. |
+| `p` | Optional repeatable offerer public key. If present, only these signers qualify. |
+| `y` | Optional repeatable application public key. If present, only these payout identities qualify. |
+| `campaign` | Optional creative grouping, described below. |
+| `r` | Optional repeatable relay hint for negotiations. |
 
-#### Action Type
-(`k`) `required`
+### Campaign
 
-The only supported value is `click`. Payment is requested after activating the ad's destination link. Rendering, visibility, focus, hover and elapsed display time MUST NOT request payment.
+Advertisers can group creatives using the same signed `["campaign", id, name]` tag. The ID is 64 lowercase hexadecimal characters scoped to the advertiser's public key. The public name is a display label of up to 80 characters. Group by author and ID only. For a bid without this tag, use its event ID when adding creatives to it. Every creative keeps its own `d` tag, budget, cancellation, moderation and click confirmation setup.
 
-#### Mime Type
-(`m`) `required`
+### Formats and price slots
 
-Specifies the content format of the ad payload. Supported types:
+| Dimensions | Aspect ratio |
+| --- | --- |
+| 250x250, 256x256 | 1:1 |
+| 480x60, 720x90 | 8:1 |
+| 512x128 | 4:1 |
+| 512x256 | 2:1 |
+| 256x512 | 1:2 |
+| 128x512 | 1:4 |
 
-* `image/png`: PNG image URL
-* `image/jpeg`: JPEG image URL
-* `text/plain`: Plain text content
+Price slots, in ascending order, are `BTC1_000`, `BTC2_000`, `BTC10_000`, `BTC100_000`, `BTC1_000_000`, `BTC2_000_000`, `BTC5_000_000`, `BTC10_000_000` and `BTC50_000_000`. The number after `BTC` is the slot floor in msats.
 
-#### Category
-(`t`) `optional` `recommended`
+### Delegation and budget
 
-One or more `t` tags specify the categories of the ad content used for filtering and targeting.
-Offerers may choose to display ads only in specific categories.
+The first value of `D` identifies the delegate. If the advertiser supplies wallet permissions, the second value MUST be the JSON payload encrypted for that delegate using [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md). Here is an example after decryption.
 
-Advertisers should select relevant categories from the [Nostr Content Taxonomy CSV](nostrads/src/main/resources/org/ngengine/nostrads/taxonomy/nostr-content-taxonomy.csv) (adapted from IAB Content Taxonomy).
-
-
-#### Language
-(`l`) `optional`
-
-One or more `l` tags specify the language of the ad content as a two‑letter ISO 639‑1 code (e.g., `en`, `es`).
-Offerers may choose to display ads only in specific languages.
-
-#### Offerer Whitelist
-(`p`) `optional`
-
-One or more `p` tags specify the pubkeys that are authorized to offer to this bid.
-If an offer originates from a pubkey not listed in a `p` tag, the advertiser may automatically reject it.
-
-The advertiser can omit the `p` tag to allow any pubkey to respond to the bid.
-
-
-#### App Whitelist
-(`y`) `optional`
-
-One or more `y` tags specify the pubkeys of the applications that are authorized to offer to this bid.
-If an offer originates from an app not listed in a `y` tag, the advertiser may automatically reject it.
-
-The advertiser can omit the `y` tag to allow any application to respond to the bid.
-
-#### Ad ID
-(`d`) `required`
-
-* Unique identifier in advertiser’s namespace.
-
-#### Campaign
-(`campaign`) `optional`
-
-Advertisers can group creatives using the same signed `["campaign", id, name]` tag.
-The ID is 64 lowercase hexadecimal characters scoped to the advertiser's public key.
-The public name is a display label of up to 80 characters. Group by author and ID only.
-For a bid without this tag, use its event ID when adding creatives to it.
-Every creative keeps its own `d` tag, budget, cancellation and click confirmation setup.
-
-#### Price Slot
-(`f`) `required`
-
-Indicates the minimum amount of millisatoshi the advertiser is willing to pay per action.
-Accepted values are:
-
-  * `BTC1_000`    (1 satoshis)
-  * `BTC2_000`    (2 satoshis)
-  * `BTC10_000`    (10 satoshis)
-  * `BTC100_000`   (100 satoshis)
-  * `BTC1_000_000`  (1 000 satoshis)
-  * `BTC2_000_000`  (2 000 satoshis)
-  * `BTC5_000_000`  (5 000 satoshis)
-  * `BTC10_000_000` (10 000 satoshis)
-  * `BTC50_000_000` (50 000 satoshis)
-
-Offerers should filter out bids below their minimum acceptable satoshi amount.
-
-#### Ad size and Aspect ratio
-(`s`) `required`
-(`S`) `required`
-
-Specifies the original dimensions of the ad in pixels and its aspect ratio.
-This information can be used by offerers to filter out bids for ads that are not intended to be displayed in their available ad space.
-
-Offerers can choose to display the ad anyway and they might perform scaling if needed, but they should use these values as a guide to make sure the ad is properly rendered in the application.
-
-Accepted values are:
-
-
-|`s` tag | `S` tag | description|
-|-------|--------------|------------|
-|`480x60`|`8:1`|banner|
-|`720x90`|`8:1`|leaderboard|
-|-------|--------------|------------|
-|`512x128`|`4:1`|horizontal banner|
-|`512x256`|`2:1`|horizontal narrow banner|
-|-------|--------------|------------|
-|`256x512`|`1:2`|vertical banner|
-|`128x512`|`1:4`|vertical narrow banner|
-|-------|--------------|------------|
-|`256x256`|`1:1`|square|
-
-
-
-
-To target different ad sizes, advertisers can publish multiple bidding events with different `s` and `S` tags.
-
-
-#### Delegate
-(`D`) `required`
-
-The `D` is used to define the pubkey that is delegated to manage the ad campaign on behalf of the advertiser.
-This allows advertisers to trust a specialized third-party to stay always online and handle the negotiations and payments for them.
-
-An advertiser may choose to delegate the management of their ads to a delegate they run themselves.
-
-The tag must contain two values:
-
-1. A hex-encoded public key identifying the delegate (i.e., the bot or service that will handle negotiations and payouts).
-2. `(optional)` A payload containing additional information needed by the delegate to fulfill its role. This is typically an **stringified JSON object** NIP-44 encrypted with the delegate’s public key as the recipient.
-
-A typical decrypted payload might look like:
-
-```yaml
-{
-  "dailyBudget": 10000, // hint the delegate to limit the total amount of msats spent per day
-  "nwc": "nostr+walletconnect://..." // Budgeted NWC URL used to authorize payouts
-}
+```json
+{"nwc":"nostr+walletconnect://…","dailyBudget":100000,"confirmationSecret":"<64 lowercase hex characters>"}
 ```
 
-Delegates might automatically listen for biddings that have a matching `D` tag.
+The delegate uses `dailyBudget` in msats to pace spending. Before paying, reserve the publisher payout, service fee and a routing allowance for each payment. Account for the actual fees returned by the wallet and release any unused reserve. The reserve cannot enforce routing limits at the wallet. The advertiser SHOULD use a dedicated connection with wallet-enforced spending and fee limits because the delegate can use the permissions it receives.
 
-> [!IMPORTANT]
-> The dailyBudget should be considered a recommendation to help the delegate pace spending; it’s not a hard cap. To prevent overspend, a strict budget limit should be configured at the NWC wallet level.
+## Optional moderation labels
 
+Moderation is optional and outside the NostrAds protocol. An application can check labels before making an offer. A delegate can check them independently before accepting. Both checks are off by default. Advertisers cannot set either policy in a bid.
 
-#### Expiration
-(`expiration`) `optional`
+For [NIP-32](https://github.com/nostr-protocol/nips/blob/master/32.md) moderation, look for a signed kind 1985 event from the trusted moderator with an `e` tag for the exact bid ID. A label can cover several bids. An edited bid needs a new label.
 
-Unix timestamp (seconds) when bid expires.
+```json
+[
+  ["e", "<bid ID>"],
+  ["L", "example.spam"],
+  ["l", "clear", "example.spam"]
+]
+```
 
-#### Relay hints
-(`r`) `optional`
-
-One or more `r` tags serve as hints for the offerer on which relays to initiate the negotiation. Offerers may choose to ignore these hints and use their own relay selection strategy.
-
+The NostrAds client verifies the signature and checks the newest result in every required namespace. Multiple allowed values in one namespace are alternatives. Missing, expired, conflicting or disallowed results exclude the bid, as does a failed or incomplete lookup.
 
 ## Cancellation Event
 
-Advertiser cancels a bid by publishing a NOSTR **Deletion** (`kind:5`) referencing the bidding event ID.
+The advertiser requests cancellation with a signed kind 5 deletion referencing the bid event ID. Delegates MUST verify the author and stop accepting offers for cancelled, superseded or expired bids.
 
+## Negotiation events
 
-## Negotiation Events overview
+The offerer and delegate exchange kind 30101 events. Each `content` is a JSON object encrypted with NIP-44 for the counterparty. The `p` tag is the recipient public key. The `d` tag refers to the bid for the initial offer and to the offer event ID for subsequent messages. An `expiration` tag bounds message validity.
 
-Replaceable NIP‑44 encrypted events (`kind:30101`) used for negotiating offers and payouts between the offerer and delegate.
+| Encrypted `type` | Sender | Additional fields and behavior |
+| --- | --- | --- |
+| `offer` | Offerer | Public `y` tag gives the application's payout key. Optional `difficulty` requests NIP-13 proof of work. |
+| `accept_offer` | Delegate | Accepts this offer. Optional `difficulty` applies to the payment request. |
+| `payment_request` | Offerer | Sent only after the click. Include a short `message` describing the completed action. |
+| `payout` | Delegate | Sent after successful payment with a `message` describing settlement. |
+| `bail` | Either | Cancels or declines an offer with a reason in `message`. |
 
-The content field is encrypted using the NIP-44 standard, using the counterparty pubkey as the recipient:
+On acceptance the delegate fixes the deadline to at most `hold_time`, bounded by bid expiration. Before payment it checks eligibility, budget and payout limits. The recipient is the Lightning address in the `lud16` or `lud06` field of the application's signed kind 0 profile. The delegate MUST pay the agreed bid only once per offer.
 
-  - If the event is sent by the offerer, the recipient is the delegate pubkey from the bid's `D` tag.
-  - If the event is sent by the delegate, the recipient is the author of the offer event (ie. the offerer ephemeral pubkey).
-
-```yaml
-{
-  "kind": 30101,
-  "content": nip44(json({
-    "type": "<type>",
-    "message": "<status message>",
-    // ... other fields depending on the type ...
-  })),
-  "tags": [
-    ["d","<event_id>"],
-    ["p","<counterparty_pubkey>"],
-    ["expiration","<timestamp>"]
-  ]
-}
-```
-
-### Common Fields
-
-* **type** (`required`): Subtype (`offer`, `accept_offer`, etc.).
-* **message** (`optional`): Human‑readable status or error.
-
-
-### Common Tags
-* **d** (`required`): The ID of the event this negotiation is related to.
-* **p** (`required`): The pubkey of the counterparty (offerer or delegate) this event is directed to.
-* **expiration** (`optional`) Unix timestamp (seconds) when negotiation expires.
-
-
-
-## Making an offer
-`(offerer → delegate)`
-
-This event is used by the offerer to propose its ad space for a given bid.
-
-The `content` field (encrypted via NIP‑44) must include:
-
-* **type**: `offer`
-* **difficulty** (`optional`): The pow required to accept this offer, as detailed in NIP‑13 (0 means no PoW is required).
-
-The tags must include:
-
-* **d** (`required`): The ID of the original bidding event this offer is responding to.
-* **p** (`required`): The pubkey of the delegate for this bid
-* **y** (`required`): The pubkey of the application this offer is originated from, payments will be sent to the value in the  `lud16` or `lud06` nip-01 metadata associated with this pubkey
-
-
-Upon receiving this event, the delegate may accept or reject the offer on behalf of the advertiser, using the corresponding event.
-
-
-## Accepting an Offer
-`(delegate → offerer)`
-
-This event is used by the delegate to accept a specific offer.
-
-The encrypted `content` field (NIP‑44) must include:
-
-* **type**: `accept_offer`
-* **difficulty** (`optional`): The pow required to request a payment for this offer, as detailed in NIP‑13 (0 means no PoW is required).
-
-The tags must include:
-
-* **d**: The event id of the offer to accept
-* **p**: The pubkey of the offerer who made the offer.
-
-Upon accepting an offer, the delegate MUST fix its deadline and keep the accepted offer available for up to `hold_time`, bounded by the campaign expiration. It MUST enforce the campaign budget and payout limits before submitting a payment. Acceptance does not override these limits.
-
-
-## Requesting a Payment
-`(offerer → delegate)`
-
-Upon receiving an `accept_offer` negotiation event, the offerer’s application must begin showing the ad.
-
-Following the destination link can fail or time out.
-
-When the offerer has reason to believe the requested action has been successfully completed, it must publish a `payment_request` negotiation event with the following encrypted NIP‑44 content:
-
-* **type**: `payment_request`
-* **message** (`required`): A human‑readable explanation of why the action is considered complete (e.g., “User clicked the destination link”). This explanation can be evaluated by a human or an automated reviewer to determine whether the action was successfully completed.
-
-The tags must include:
-
-* **d**: The event id of the offer
-* **p**: The pubkey of the delegate for the bid.
-
-This event serves as a trigger for the delegate to execute the payout.
-
-## Payout event
-`(delegate → offerer)`
-
-Triggered when the delegate processes a **Payment Request**.
-
-Upon receiving a `payment_request`, the delegate MUST check whether the campaign requires destination confirmation. If `click_confirmation` is true, it MUST wait for an authenticated confirmation for this exact offer before obtaining a Lightning invoice or initiating payment. If false, it MAY proceed on the click request alone. Campaigns requiring an unsupported confirmation version MUST be rejected, never silently downgraded.
-
-If the click satisfies these conditions, the delegate must pay the agreed `bid` amount, on behalf of the advertiser, to the value in the `lud16` or `lud06` nip-01 metadata associated with the pubkey of the application (specified in the `y` tag of the **Offer** event).
-
-Once the payment is confirmed, the delegate must publish a **Payout** event with the following encrypted NIP‑44 content:
-
-* **type**: `payout`
-* **message** (`required`): A natural-language description of the payment execution (e.g., “Paid to BOLT11 invoice”, “Paid via LNURL address”). This message can be evaluated by a human or automated reviewer.
-
-
-The tags must include:
-
-* **d**: The event id of the offer
-* **p**: The pubkey of the offerer who made the offer.
-
-If verification fails or payment cannot be executed, the delegate should instead publish a [Bailing Event](#bailing-or-cancelling-an-offer) with a reason for rejection.
-
-
-### Bailing or cancelling an offer
-`(delegate → offerer || offerer → delegate)`
-
-Both the delegate and the offerer can inform the other party that they intend to bail out or reject an offer by a negotiation event with the following encrypted NIP‑44 content:
-
-* **type**: `bail`
-* **message** (`required`): The reason for bailing out or cancelling the offer.
-
-The tags must include:
-
-* **d**: The event id of the offer to bail or cancel
-* **p**: The pubkey of the counterparty (offerer or delegate) this event is directed to.
-
-The following default messages are recommended for use when bailing out of an offer:
-
-* `out_of_budget`: No remaining budget for ads.
-* `expired`: The bid or hold time has expired and the negotiation is no longer valid or not accepted.
-* `failed_payment`: The delegate can't pay the invoice
-* `action_incomplete`: The delegate did not detect successful completion of the user action on their end.
-* `cancelled`: The offer was cancelled.
-* `unknown` : unknown reason for bailing out.
-
-
-Implementers can define additional custom reason strings as needed.
-
-When an offer that was originally agreed upon is bailed, the counterparty may choose to impose a punitive measure, such as banning the offending pubkey from future interactions or requiring a proof‑of‑work challenge to continue, see [Punishments and Due Diligence](#punishments-and-due-diligence) for more details.
-
-
-## Punishments and Due Diligence
-
-### When the app cheats
-
-An application or offerer may falsely claim completion of user actions (e.g., reporting a click that never occurred).
-
-Delegates can implement various strategies to mitigate fraud, such as:
-
-* Restricting bids to trusted offerers via the `p` tag.
-* Applying heuristic checks, audits or various forms of tracking to detect inconsistencies or suspicious behavior.
-
-If a delegate detects cheating, it may:
-
-* Ignore all future offers from the offending pubkey.
-* Impose a PoW challenge by raising the `difficulty` in outgoing negotiation events: requiring the offerer to commit computational work to continue interactions.
-
-### When the advertiser or delegate cheat
-
-An advertiser or delegate may fail to honor payments, claim `hold_time` has expired prematurely, or otherwise violate the protocol.
-
-If an offerer detects misbehavior, it may:
-
-* Reject bids from that advertiser pubkey permanently.
-* Reject bids that are delegated to an untrusted delegate pubkey.
-* Impose a PoW challenge by raising the `difficulty` in outgoing negotiation events: requiring the delegate to commit computational work to continue interactions.
-
-
-Implementations may maintain local blacklists of repeat offenders and may share reputational data off‑protocol to enhance ecosystem trustworthiness.
-
-The PoW penalty deters further misconduct while allowing honest parties to redeem themselves for issues that may have been caused by bugs or misconfigurations.
-
+Bail reasons include `out_of_budget`, `payout_limit`, `expired`, `failed_payment`, `action_incomplete`, `cancelled` and `unknown`.
 
 ## Tracking Clicks
 
-To track which offer triggers a specific click, the advertiser can include a `$OFFER_ID` placeholder in the destination link. The offerer must replace this placeholder with the ID of the accepted offer event before displaying the ad. This enables the server-side code to correlate clicks with the specific offer that generated them.
+The advertiser MAY include `$OFFER_ID` in the landing URL to correlate a visit with its accepted offer. The offerer replaces it with the signed offer ID before opening the destination. Other query parameters and fragments stay intact.
 
+```text
+https://example.org/tour?nostrads_offer=$OFFER_ID
+```
 
-eg.
-  `https://example.com/landing-page?nostrads_offer=$OFFER_ID`
-
-
+Tracking alone does not require the website to contact the delegate. With confirmation disabled, the encrypted click request can trigger normal settlement.
 
 ## Destination-server click confirmation
 
-### Capability discovery
+The delegate advertises its HTTPS `/confirm` endpoint in its [signed profile](#delegate-profiles-and-fees). Only delegates with this capability can accept bids with `"click_confirmation": true`. The link must contain `nostrads_offer=$OFFER_ID` exactly once.
 
-A delegate offering click confirmation MUST include the following field in the content of its signed NIP-01 profile, together with the `nip-ad:delegate` role marker.
-
-```json
-{"nostrads:click_confirmation": {"url": "https://delegate.example.org/confirm"}}
-```
-
-The URL MUST use HTTPS, have path `/confirm`, and contain no user information, query or fragment. The profile MUST be signed by the campaign's delegate key. A delegate without this capability MUST NOT accept campaigns requiring confirmation. A console MUST NOT enable confirmation for an unsupported delegate. A disabled or unconfigured confirmation service MUST NOT be advertised.
-
-### Campaign configuration and secret
-
-The campaign's public content contains `"click_confirmation": true`. Its `link` MUST contain the `$OFFER_ID` placeholder exactly once as the value of the `nostrads_offer` query parameter. Clients replace it with the accepted offer event ID, preserving other query parameters and fragments.
-
-The console MUST generate 32 cryptographically random bytes per campaign. Their lowercase hexadecimal representation is the `confirmationSecret` in the NIP-44 encrypted `D` payload:
-
-```json
-{"nwc": "nostr+walletconnect://...", "dailyBudget": 100000, "confirmationSecret": "<64 lowercase hexadecimal characters>"}
-```
-
-The secret MUST NOT be included in public event content or tags, the landing URL, public JavaScript or an HTTP query. The advertiser installs it on its backend, for example as `NOSTRADS_CONFIRMATION_SECRET`. Setup code MAY be recovered by the campaign author by decrypting its own delegation payload. Publishing a replacement campaign with a new secret requires updating the website's configuration.
+The advertiser generates a random 32-byte secret for each creative, shares it with the delegate in the [encrypted payload](#delegation-and-budget) and installs it on the destination server. Keep it out of public events, URLs and browser code.
 
 ### Confirmation request
 
@@ -567,7 +200,7 @@ X-NostrAds-Signature: <64 lowercase hexadecimal characters>
 {"bid_id":"<exact campaign event ID>","offer_id":"<accepted offer event ID>","timestamp":1770000000}
 ```
 
-Both IDs MUST be 64 lowercase hexadecimal characters. `timestamp` MUST be an integer Unix timestamp in seconds within 300 seconds of the delegate's current time. The signature is lowercase hexadecimal HMAC-SHA256 using the decoded 32-byte campaign secret as key and the UTF-8 encoding of this canonical message as input, with literal LF characters between fields and no trailing LF:
+Both IDs MUST be 64 lowercase hexadecimal characters. `timestamp` MUST be an integer Unix timestamp in seconds within 300 seconds of the delegate's current time. The signature is lowercase hexadecimal HMAC-SHA256 using the decoded 32-byte creative secret as key and the UTF-8 encoding of this canonical message as input, with literal LF characters between fields and no trailing LF:
 
 ```text
 nostrads-click
@@ -576,16 +209,6 @@ nostrads-click
 <decimal timestamp>
 ```
 
-The delegate MUST compare signatures in constant time and verify that the offer was accepted for that exact campaign, is within its fixed deadline, and has not been cancelled or superseded. Browser Origin, Referer and CORS are not authentication. CORS preflight MAY allow POST, Content-Type and X-NostrAds-Signature; the secret remains confined to the backend.
+The delegate verifies the signature in constant time and matches the bid and offer IDs against an accepted, active offer. A successful response is HTTP 200 with `{"status":"confirmed"}`. Repeated confirmations cannot trigger another payment.
 
-Version 1 returns JSON with a `status` field. HTTP 200 `confirmed` means the confirmation was durably recorded, not that payment succeeded. Duplicate valid confirmations are idempotent and MUST NOT issue additional payments. Errors use 400 for malformed input, 401 for an invalid signature/timestamp, 404 for an unknown, inactive or expired offer, 405 for unsupported methods, 413 for oversized bodies, 415 for unsupported content types, and 503 when confirmation cannot be persisted. GET confirmations and query credentials MUST NOT be accepted. A backend SHOULD retry transient failures with bounded delays and regenerate the timestamp/signature on each attempt.
-
-### Waiting, payment and recovery
-
-The confirmation and the Nostr `payment_request` may arrive in either order. Neither alone authorizes payment when confirmation is required. The delegate MUST persist the accepted offer, original deadline, payout destination, confirmation and payment request. It MUST durably claim payment once before invoice acquisition or contacting the wallet, and MUST NOT replay an uncertain payment after a crash. Processing records with uncertain wallet outcomes require reconciliation rather than automatic payment replay.
-
-Pending confirmations MUST survive service restarts without extending the deadline. Recovery MUST also retrieve payment requests and bails that arrived on relays during the outage, honor the newest valid decision, and complete this recovery before releasing any payout. A publisher shutting down after requesting payment SHOULD detach without cancelling that request; the delegate can pay the application while the original visitor is offline. Recovery MUST verify saved event signatures, retain the original offer-to-campaign binding, and reapply cancellation, expiration, campaign revision and targeting rules. Once the conditions are met, the delegate obtains a fresh invoice and uses the normal NWC payout flow, budget checks and payout notification.
-
-If the offer expires before confirmation, the delegate sends the normal `expired` bail and does not pay. Failed verification can use `action_incomplete`. A missing callback alone is not proof of fraud; repeated abuse MAY use the existing PoW/reputation mechanism.
-
-Confirmation proves that the destination backend acknowledged this offer. It does not prove human attention or exclude automated visits. The advertiser's backend can withhold confirmation, so publishers still choose which advertisers and delegates to trust.
+The signed confirmation and encrypted payment request may arrive in either order. The delegate waits for both before normal settlement. If the deadline passes first, the offer expires unpaid. A confirmation records a server acknowledgment and does not prove a human visit.

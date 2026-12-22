@@ -21,7 +21,7 @@ async function fixture(run) {
             testmode_config: {default_relays: ['wss://demo.example']}
         }));
         for (const page of ['index.html', 'console/index.html', 'console/edit/index.html', 'console/debug.html']) {
-            await writeFile(join(root, page), '<link rel="stylesheet" href="./style.css">' +
+            await writeFile(join(root, page), '<a href="../docs/">Documentation</a><link rel="stylesheet" href="./style.css">' +
                 '<script src="./edit.js"></script><script src="https://example.com/external.js"></script>');
         }
         await run(root);
@@ -45,6 +45,7 @@ test('the demo serves the console assets and redirects its home to the main site
         await prepareDemoSite(root, {}, commit);
         assert.equal(await readFile(join(root, '_redirects'), 'utf8'),
             '/ https://nostr-ads.ngengine.org/ 302\n/index.html https://nostr-ads.ngengine.org/ 302\n');
+        assert((await readFile(join(root, 'console/index.html'), 'utf8')).includes('href="https://nostr-ads.ngengine.org/docs/"'));
         for (const removed of ['index.html', 'embed.html', 'landing.js', 'imgs/game-placement.webp']) {
             await assert.rejects(readFile(join(root, removed)), {code: 'ENOENT'});
         }

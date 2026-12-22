@@ -248,6 +248,8 @@ spotless {
 
 // retry tests on failure
 tasks.test {
+    // The transport reads this once, before the first relay test may run.
+    systemProperty 'nge-platforms.allowLoopbackInURIs', 'true'
     retry {
         failOnPassedAfterRetry = false
         maxRetries = 3

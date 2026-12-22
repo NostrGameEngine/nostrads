@@ -124,6 +124,11 @@ export async function testGetStarted(runtime, page) {
     assert.deepEqual(previewSpace.advertisersWhitelist, [demo.advertiser], 'the preview could request real campaigns');
     assert.equal(previewSpace.width, 256);
     assert.equal(previewSpace.height, 256);
+    assert.deepEqual(previewSpace.languages, []);
+    assert.deepEqual(previewSpace.category, []);
+    assert.equal(previewSpace.requireCategory, false);
+    assert.equal(await page.locator('#category-mode').isVisible(), false);
+    assert.doesNotMatch(await page.locator('#website-code').textContent(), /data-languages/);
     await previewWorker.evaluate(() => self.deliverOffers());
     await previewAd.evaluate(slot => new Promise((resolve, reject) => {
         if (slot.style.backgroundImage) return resolve();
@@ -139,6 +144,72 @@ export async function testGetStarted(runtime, page) {
     assert.equal(await previewWorker.evaluate(() => self.invocations.filter(request => request.method === 'confirmAd').length), 1);
     await page.waitForFunction(() => document.querySelector('#website-preview-status').hidden);
 
+    assert(!previewSpace.moderatorKey && !previewSpace.moderatorRules);
+    assert.doesNotMatch(await page.locator('#website-code').textContent(), /data-moderator/);
+    const enabled = page.locator('#moderation-enabled');
+    assert.equal(await enabled.isChecked(), false);
+    assert.equal(await enabled.isVisible(), false);
+    await page.locator('.placement-moderation summary').click();
+    await enabled.check();
+    await generate.click();
+    assert.match(await status.textContent(), /key for the moderator/);
+    await page.locator('#website-moderator').fill(npub);
+    const rows = page.locator('.label-row');
+    await rows.first().locator('input').first().fill('example.spam');
+    await rows.first().locator('input').last().fill('clear');
+    await page.locator('#add-label').click();
+    await rows.last().locator('input').first().fill('example.rating');
+    await rows.last().locator('input').last().fill('invalid,value');
+    await generate.click();
+    assert.equal(await result.isVisible(), false);
+    await rows.last().locator('input').last().fill('general');
+    const choose = async (item, term, code) => {
+        const field = page.locator('.choices').filter({has: page.locator('#website-' + item)});
+        await field.locator('input').click();
+        await field.locator('input').fill(term);
+        await field.locator(`[data-choice-selectable][data-value="${code}"]`).click();
+        await field.locator('input').blur();
+    };
+    await choose('language', 'Italian', 'it');
+    await choose('language', 'English', 'en');
+    await choose('category', 'Video Gaming', '680');
+    await choose('category', 'Attractions', '150');
+    assert(await page.locator('#category-mode input[value="prefer"]').isChecked());
+    await generate.click();
+    await waitForResult();
+    const filtered = await page.locator('#website-code').textContent();
+    assert(filtered.includes('data-languages="en,it"'));
+    assert(filtered.includes('data-categories="150,680"'));
+    assert(!filtered.includes('data-require-category'));
+    assert(filtered.includes('data-moderator-key="' + npub + '"'));
+    assert(filtered.includes('data-moderator-rules="example.spam=clear,example.rating=general"'));
+    await previewAd.waitFor();
+    const filteredUrl = new URL(await previewPage.locator('iframe').getAttribute('src'));
+    assert.equal(filteredUrl.searchParams.get('moderatorRules'), 'example.spam=clear,example.rating=general');
+    assert.equal(filteredUrl.searchParams.get('moderatorKey'), npub);
+    assert.equal(filteredUrl.searchParams.get('languages'), 'en,it');
+    assert.equal(filteredUrl.searchParams.get('categories'), '150,680');
+    const uid = await previewAd.getAttribute('nostrads-uid');
+    let loaded;
+    for (let attempt = 0; attempt < 100 && !loaded; attempt++) {
+        for (const worker of page.workers()) {
+            loaded = await worker.evaluate(id => self.invocations.find(
+                call => call.method === 'loadAd' && call.args[0].uid === id)?.args[0], uid);
+            if (loaded) break;
+        }
+        if (!loaded) await page.waitForTimeout(20);
+    }
+    assert.equal(loaded?.moderatorKey, npub);
+    assert.deepEqual(loaded.languages, ['en', 'it']);
+    assert.deepEqual(loaded.category, ['150', '680']);
+    assert.equal(loaded.requireCategory, false);
+    assert.deepEqual(loaded.moderatorRules, ['example.spam=clear', 'example.rating=general']);
+    await page.locator('.choices').filter({has: page.locator('#website-language')}).locator('[data-item][data-value="it"] button').click();
+    assert.equal(await result.isVisible(), false, 'language change left the old preview visible');
+    await page.locator('#category-mode input[value="only"]').check();
+    await rows.last().locator('button').click();
+    assert.equal(await rows.count(), 1);
+    await enabled.uncheck();
     await page.locator('#website-size').selectOption('720x90');
     assert.equal(await result.isVisible(), false, 'old code remained visible after changing the format');
     assert.equal(await page.locator('#website-preview iframe').count(), 0, 'old preview was not removed');
@@ -147,6 +218,7 @@ export async function testGetStarted(runtime, page) {
     const snippet = await page.locator('#website-code').textContent();
     assert.match(snippet, /data-size="720x90"/);
     assert.match(snippet, /data-content="images"/);
+    assert.match(snippet, /data-require-category="true"/);
     await page.locator('#copy-website-code').click();
     await page.waitForFunction(() => document.querySelector('#copy-website-code').textContent !== 'Copy code');
     assert.match(await page.locator('#copy-website-code').textContent(), /Copied|Code selected/);
@@ -205,10 +277,15 @@ export async function testGetStarted(runtime, page) {
     const options = requests.find(request => request.method === 'initDisplay').args[0];
     assert.equal(options.appKey, npub);
     assert.deepEqual(options.mimeTypes, ['text/plain']);
+    assert.deepEqual(options.languages, ['en']);
+    assert.deepEqual(options.category, ['150', '680']);
+    assert.equal(options.requireCategory, true);
     assert.equal(options.auth, undefined);
     assert.equal(options.advertisersWhitelist, undefined);
     const registered = requests.find(request => request.method === 'registerAdspace').args[0];
     assert.equal(registered.appKey, npub);
+    assert.equal(registered.requireCategory, true);
+    assert.deepEqual(registered.category, ['150', '680']);
     assert.equal(registered.width, 720);
     assert.equal(registered.height, 90);
     assert.equal(requests.filter(request => request.method === 'confirmAd').length, 0);

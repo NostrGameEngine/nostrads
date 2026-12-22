@@ -89,6 +89,7 @@ public class RankedAdsQueue {
     }
 
     private boolean isTargetingThisSpace(AdBidEvent bidding) {
+        if (adspace.isCategoryRequired() && !bidding.matchesAnyCategory(adspace.getCategories())) return false;
         List<NostrPublicKey> tgs = bidding.getTargetedOfferers();
         // workaround https://github.com/hoytech/strfry/issues/150 with client-side
         // filtering

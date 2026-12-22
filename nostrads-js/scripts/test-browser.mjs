@@ -42,6 +42,41 @@ try {
         const result = await page.locator('body').evaluate(body => ({status:body.dataset.testStatus,error:body.dataset.testError}));
         assert.equal(result.status, 'passed', result.error);
         if (test === 'renderer') {
+            // The same server can return different bytes after the moderator signs the label.
+            const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+            const digest = createHash('sha256').update(png).digest('hex');
+            await page.route('https://media.example/**', route => route.fulfill({
+                status:200, body:png, contentType:'image/png', headers:{'Access-Control-Allow-Origin':'*'}
+            }));
+            for (const hash of [digest, '0'.repeat(64)]) {
+                await page.evaluate(async hash => {
+                    const {default: renderer} = await import('/src/console/ad-render.js');
+                    const target = document.createElement('div');
+                    target.id = 'moderated-image';
+                    document.body.appendChild(target);
+                    window.imageDisposers = renderer.render(target, {
+                        payload:'https://media.example/' + hash + '.png', mimeType:'image/png',
+                        link:'https://example.com', actionType:'click'
+                    }, () => {}, error => { target.dataset.error = error; },
+                    {verifyImage:true, allowedImageOrigins:['https://media.example']});
+                }, hash);
+                await page.waitForFunction(() => {
+                    const target = document.querySelector('#moderated-image');
+                    return target.dataset.error || target.style.backgroundImage;
+                });
+                const rendered = await page.locator('#moderated-image').evaluate(target => {
+                    const state = {image:target.style.backgroundImage, error:target.dataset.error};
+                    window.imageDisposers.forEach(dispose => dispose());
+                    target.remove();
+                    return state;
+                });
+                if (hash === digest) assert.match(rendered.image, /blob:/, rendered.error);
+                else {
+                    assert.equal(rendered.image, '');
+                    assert.match(rendered.error, /verify/);
+                }
+            }
+
             // Real browser input is distinct from dispatchEvent()/element.click().
             await page.evaluate(async () => {
                 const {default: renderer} = await import('/src/console/ad-render.js');
@@ -66,6 +101,8 @@ try {
     } else {
         const {testSite} = await import('./test-site.mjs');
         await testSite(runtime, page);
+        const {testModeration} = await import('./test-moderation.mjs');
+        await testModeration(runtime);
     }
     console.log(`Browser ${test} test passed.`);
 } finally { await runtime.close(); }

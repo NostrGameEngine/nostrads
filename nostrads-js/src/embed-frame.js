@@ -1,22 +1,36 @@
-import {adSizes, adContent, isAppKey, websiteOptions} from './website-options.js';
+import {adSizes, adContent, isAdCategory, isAdLanguage, isAppKey, websiteOptions} from './website-options.js';
 
 const params = new URLSearchParams(location.search);
 const appKey = params.get('appKey') ?? '';
+const moderatorKey = params.get('moderatorKey') ?? '';
+const rules = params.has('moderatorRules') ? params.get('moderatorRules').split(',') : null;
 const size = params.get('size');
 const content = params.get('content');
+const languages = params.has('languages') ? params.get('languages').split(',') : [];
+const category = params.has('categories') ? params.get('categories').split(',') : [];
+const requireCategory = params.get('requireCategory') === 'true';
 const network = params.get('network') ?? 'production';
 const slot = document.querySelector('#website-ad');
 
 try {
-    if ((network !== 'demo' && !isAppKey(appKey)) || !adSizes.includes(size) || !Object.hasOwn(adContent, content)) {
+    if (!languages.every(isAdLanguage)) throw new Error('Invalid ad language');
+    if (!category.every(isAdCategory) || (requireCategory && !category.length)) throw new Error('Invalid ad categories');
+    if ((network !== 'demo' && !isAppKey(appKey)) || (moderatorKey && !isAppKey(moderatorKey)) || !adSizes.includes(size) || !Object.hasOwn(adContent, content)) {
         throw new Error('Invalid ad settings');
     }
+    if ((params.has('moderatorKey') || rules) && (!moderatorKey || !rules)) throw new Error('Incomplete moderation settings');
     if (network === 'demo') slot.querySelector('span').textContent = 'Waiting for a demo ad in this format…';
     const options = await websiteOptions(network);
     const dispose = await NostrAds({
         ...options,
         appKey: options.appKey ?? appKey,
+        moderatorKey,
+        moderatorRules: moderatorKey ? rules : undefined,
+        verifyImage: params.get('verifyImage') === 'true',
         mimeTypes: adContent[content],
+        languages,
+        category,
+        requireCategory,
         worker: new URL('./nostrads-worker.js', import.meta.url).href
     });
     window.addEventListener('pagehide', () => dispose(), {once: true});

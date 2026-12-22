@@ -276,7 +276,7 @@ public final class RankedAd {
         double categoryScore = 1.0;
         List<AdTaxonomy.Term> cats = space.getCategories();
         if (cats != null && !cats.isEmpty()) {
-            boolean match = bid.getCategories() != null && bid.getCategories().stream().anyMatch(cats::contains);
+            boolean match = bid.matchesAnyCategory(cats);
             categoryScore = match ? 1.2 : 1.0;
         }
 

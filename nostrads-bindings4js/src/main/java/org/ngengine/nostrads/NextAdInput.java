@@ -58,8 +58,17 @@ public interface NextAdInput extends JSObject {
     public String[] getAdvertisersWhitelist();
 
     @JSProperty
+    public String getModeratorKey();
+
+    @JSProperty
+    public String[] getModeratorRules();
+
+    @JSProperty
     public JSFunction getBidFilter();
 
     @JSProperty
     public String[] getCategory();
+
+    @JSProperty
+    public boolean getRequireCategory();
 }

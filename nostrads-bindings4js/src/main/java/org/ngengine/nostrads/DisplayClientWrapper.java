@@ -33,16 +33,20 @@ package org.ngengine.nostrads;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Function;
 import java.util.logging.Level;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostrads.client.services.PenaltyStorage;
 import org.ngengine.nostrads.client.services.display.AdsDisplayClient;
 import org.ngengine.nostrads.client.services.display.Adspace;
+import org.ngengine.nostrads.client.services.display.ModerationLabels;
+import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.types.AdAspectRatio;
 import org.ngengine.nostrads.protocol.types.AdMimeType;
 import org.ngengine.nostrads.protocol.types.AdPriceSlot;
 import org.ngengine.nostrads.types.InvalidateOfferCallback;
 import org.ngengine.nostrads.types.OnShowFunction;
+import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.VStore;
 import org.ngengine.platform.teavm.TeaVMJsConverter;
@@ -101,18 +105,23 @@ public class DisplayClientWrapper extends NostrAds {
         ctx.run(() -> {
             init();
             Adspace adspace = toAdSpace(adspaceInput);
+            String moderatorKey = adspaceInput.getModeratorKey();
+            String[] rules = adspaceInput.getModeratorRules();
+            Function<AdBidEvent, AsyncTask<Boolean>> filter = bid -> AsyncTask.completed(true);
+            if ((moderatorKey != null && !moderatorKey.isEmpty()) || rules != null) {
+                try {
+                    filter = ModerationLabels.filter(pool, pubkeyFromString(moderatorKey), Arrays.asList(rules));
+                } catch (RuntimeException invalid) {
+                    onFail.call(null, JSString.valueOf("Invalid moderator key or label rules"));
+                    return;
+                }
+            }
             displayClient
                 .loadNextAd(
                     adspace,
                     adspaceInput.getWidth(),
                     adspaceInput.getHeight(),
-                    bid -> {
-                        return NGEPlatform
-                            .get()
-                            .wrapPromise((res, rej) -> {
-                                res.accept(true);
-                            });
-                    },
+                    filter,
                     (bid, off) -> {
                         return NGEPlatform
                             .get()
@@ -193,6 +202,7 @@ public class DisplayClientWrapper extends NostrAds {
                 for (String cat : adspaceInput.getCategory()) {
                     adspace.withCategory(taxonomy.getByPath(cat));
                 }
+                adspace.setRequireCategory(adspaceInput.getRequireCategory());
             }
 
             return adspace;

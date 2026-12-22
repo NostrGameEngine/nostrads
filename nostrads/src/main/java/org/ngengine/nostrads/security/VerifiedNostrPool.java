@@ -35,7 +35,8 @@ public class VerifiedNostrPool extends NostrPool {
                     logger.warning("Rejected oversized relay event content");
                     return true;
                 }
-                if (event.getTagRows().size() > MAX_TAGS) {
+                int maxTags = event.getKind() == 1985 ? 2 * 128 + 2 : MAX_TAGS;
+                if (event.getTagRows().size() > maxTags) {
                     logger.warning("Rejected relay event with too many tags");
                     return true;
                 }

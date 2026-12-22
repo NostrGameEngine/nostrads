@@ -1,16 +1,59 @@
-import {adSizes, adContent, isAppKey, websiteOptions} from './website-options.js';
+import {adSizes, adContent, isAdCategory, isAdLanguage, isAppKey, websiteOptions} from './website-options.js';
+
+import {placementModeration} from './placement-moderation.js';
 
 const form = document.querySelector('#website-code-form');
 const keyInput = document.querySelector('#website-appkey');
+const languageInput = document.querySelector('#website-language');
+const categoryInput = document.querySelector('#website-category');
+const categoryMode = document.querySelector('#category-mode');
+const moderatorInput = document.querySelector('#website-moderator');
 const generateButton = document.querySelector('#generate-code');
 const status = document.querySelector('#setup-status');
 const result = document.querySelector('#website-code-result');
 const code = document.querySelector('#website-code');
 const copyButton = document.querySelector('#copy-website-code');
 const preview = document.querySelector('#website-preview');
+const readModeration = placementModeration(moderatorInput);
 let generation = 0;
 let activeClient;
 let previewTimer;
+
+async function loadChoices(select, file, labelId, placeholder, format) {
+    try {
+        const response = await fetch(new URL('./console/data/' + file, import.meta.url));
+        if (!response.ok) throw new Error('Options unavailable');
+        const choices = format(await response.json());
+        new Choices(select, {
+            choices,
+            labelId,
+            placeholderValue: placeholder,
+            removeItemButton: true,
+            allowHTML: false,
+            shouldSort: false,
+            itemSelectText: '',
+            searchResultLimit: 40
+        });
+    } catch {
+        select.hidden = true;
+        const message = document.createElement('p');
+        message.textContent = 'Options unavailable. Reload to try again.';
+        select.after(message);
+    }
+}
+
+loadChoices(languageInput, 'languages.json', 'language-label', 'Any language', entries =>
+    Object.entries(entries).filter(([code]) => isAdLanguage(code))
+        .map(([value, name]) => ({value, label: name + ' (' + value + ')'})));
+loadChoices(categoryInput, 'categories.json', 'category-label', 'Any category', entries =>
+    entries.filter(({id}) => isAdCategory(id)).map(({id, label}) => ({value: id, label})));
+
+categoryInput.addEventListener('change', () => {
+    categoryMode.hidden = categoryInput.selectedOptions.length === 0;
+    if (categoryMode.hidden) form.elements.categoryMode.value = 'prefer';
+    reset();
+});
+languageInput.addEventListener('change', reset);
 
 function reset() {
     generation++;
@@ -23,12 +66,13 @@ function reset() {
     status.textContent = '';
     delete status.dataset.state;
     keyInput.removeAttribute('aria-invalid');
+    moderatorInput.removeAttribute('aria-invalid');
     generateButton.disabled = false;
     generateButton.textContent = 'Generate code for my website';
     copyButton.textContent = 'Copy code';
 }
 
-function watchPreview(frame, attempt) {
+function watchPreview(frame, attempt, moderated) {
     const message = document.createElement('p');
     message.id = 'website-preview-status';
     message.setAttribute('role', 'status');
@@ -62,7 +106,9 @@ function watchPreview(frame, attempt) {
         } else if (slot) {
             delete message.dataset.state;
             message.textContent = Date.now() - started >= 30000
-                ? 'Waiting for a demo ad in this format. You can try another size or content type.'
+                ? (moderated
+                    ? 'Waiting for a demo ad with all the required labels from your moderator.'
+                    : 'No demo ad matches yet. Try another format or clear the language and category filters.')
                 : 'Loading demo preview…';
         }
     }
@@ -83,7 +129,7 @@ async function embedIntegrity() {
     return {file, integrity};
 }
 
-function embedCode({id, scriptUrl, integrity, appKey, size, content, network}) {
+function embedCode({id, scriptUrl, integrity, appKey, moderatorKey, moderatorRules, size, content, languages, categories, requireCategory, network}) {
     return `<div id="${id}"></div>\n\n` +
         `<script async src="${scriptUrl}"\n` +
         `        integrity="${integrity}"\n` +
@@ -91,11 +137,17 @@ function embedCode({id, scriptUrl, integrity, appKey, size, content, network}) {
         (network ? `        data-network="${network}"\n` : '') +
         `        data-target="${id}"\n` +
         `        data-app-key="${appKey}"\n` +
+        (languages.length ? `        data-languages="${languages.join(',')}"\n` : '') +
+        (categories.length ? `        data-categories="${categories.join(',')}"\n` : '') +
+        (requireCategory ? '        data-require-category="true"\n' : '') +
+        (moderatorKey ? `        data-moderator-key="${moderatorKey}"\n        data-moderator-rules="${moderatorRules.join(',')}"\n` : '') +
         `        data-size="${size}"\n` +
         `        data-content="${content}"></script>`;
 }
 
-form.addEventListener('input', reset);
+form.addEventListener('input', event => {
+    if (!event.target.classList.contains('choices__input')) reset();
+});
 window.addEventListener('pagehide', reset);
 
 form.addEventListener('submit', async event => {
@@ -111,6 +163,10 @@ form.addEventListener('submit', async event => {
     }
     const size = form.elements.size.value;
     const content = form.elements.content.value;
+    const languages = Array.from(languageInput.selectedOptions, option => option.value);
+    const categories = Array.from(categoryInput.selectedOptions, option => option.value);
+    if (!languages.every(isAdLanguage) || !categories.every(isAdCategory)) return;
+    const requireCategory = categories.length > 0 && form.elements.categoryMode.value === 'only';
     if (!adSizes.includes(size) || !Object.hasOwn(adContent, content)) return;
     const attempt = generation;
     let client;
@@ -119,6 +175,16 @@ form.addEventListener('submit', async event => {
     generateButton.textContent = 'Checking your profile…';
     status.textContent = 'Looking for your app’s Lightning address…';
     try {
+        let moderation;
+        try { moderation = readModeration(); }
+        catch (error) {
+            if (attempt === generation) {
+                status.dataset.state = 'error';
+                status.textContent = error.message;
+            }
+            return;
+        }
+        if (attempt !== generation) return;
         const [metadata, {file, integrity}] = await Promise.race([
             Promise.all([(async () => {
                 const [{default: ads}, options] = await Promise.all([
@@ -144,7 +210,7 @@ form.addEventListener('submit', async event => {
         if (attempt !== generation) return;
         const scriptUrl = new URL(file, import.meta.url).href;
         const id = 'nostrads-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
-        const settings = {id, scriptUrl, integrity, appKey, size, content};
+        const settings = {id, scriptUrl, integrity, appKey, ...moderation, size, content, languages, categories, requireCategory};
         code.textContent = embedCode(settings);
         status.dataset.state = 'success';
         status.textContent = lightningAddress
@@ -168,7 +234,7 @@ form.addEventListener('submit', async event => {
         // Firefox can reject same-origin nested frames in srcdoc under CSP 'self'.
         frame.src = new URL('./embed-preview.html', import.meta.url).href;
         preview.replaceChildren(frame);
-        watchPreview(frame, attempt);
+        watchPreview(frame, attempt, Boolean(moderation.moderatorKey));
     } catch (_) {
         if (attempt !== generation) return;
         status.dataset.state = 'error';
