@@ -1,7 +1,7 @@
 import NostrAds from '../nostr-ads.js';
 import {getConfig, getRelays} from './options.js';
 import {safeLinkUrl} from '../ad-render.js';
-import {confirmationEndpoint} from './click-confirmation.js';
+import {confirmationEndpoint} from './click-confirmation.js?v=4';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,
@@ -10,22 +10,29 @@ function publicProfile(profile, pubkey) {
         about: typeof profile.about === 'string' ? profile.about : ''};
 }
 
+function decodeProfile(event) {
+    try {
+        const profile = JSON.parse(event.content);
+        if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return null;
+        return publicProfile(profile, event.pubkey);
+    } catch (_) {
+        return null;
+    }
+}
+
 let cachedDirectory;
 let cachedRelays;
+let directoryExpires = 0;
 export async function loadDelegateDirectory() {
     const relays = await getRelays();
     const key = JSON.stringify(relays);
-    if (!cachedDirectory || cachedRelays !== key) {
+    if (!cachedDirectory || cachedRelays !== key || Date.now() >= directoryExpires) {
         cachedRelays = key;
+        directoryExpires = Date.now() + 60000;
         const network = NostrAds.newConsoleNetwork();
-        cachedDirectory = network.discoverDelegates(relays).then(({profiles}) => profiles.flatMap(event => {
-            try {
-                const profile = JSON.parse(event.content);
-                if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return [];
-                return [publicProfile(profile, event.pubkey)];
-            } catch (_) { return []; }
-        })).finally(() => network.close());
-        cachedDirectory.catch(() => { if (cachedRelays === key) cachedDirectory = null; });
+        const request = network.discoverDelegates(relays).then(({profiles}) => profiles).finally(() => network.close());
+        cachedDirectory = request;
+        request.catch(() => { if (cachedDirectory === request) cachedDirectory = null; });
     }
     return cachedDirectory;
 }
@@ -48,17 +55,33 @@ export async function setupDelegates(view, lifecycle) {
     const relays = await getRelays();
     if (!lifecycle.active) return;
     const input = view.querySelector('[name="delegate"]');
-    const cards = view.querySelector('#delegate-cards');
-    const warning = view.querySelector('#delegate-trust-warning');
-    const status = view.querySelector('#delegate-search-status');
+    const cards = view.querySelector('[data-field="delegate-cards"]');
+    const warning = view.querySelector('[data-field="delegate-trust-warning"]');
+    const status = view.querySelector('[data-field="delegate-search-status"]');
     const identity = key => key.startsWith('npub1') ? key : NostrAds.publicKeyToBech32(key);
     const verified = new Set((config.verified_delegates ?? []).map(identity));
     const otherDelegate = config.testmode ? config.default_delegate : config.testmode_config?.default_delegate;
     const excludedIdentity = otherDelegate ? identity(otherDelegate) : null;
     const candidates = new Map();
-    const reader = NostrAds.newAdvertiserClient(relays, '', []);
-    lifecycle.cleanup.push(() => reader.close());
-    let selection = 0;
+    const latest = new Map();
+    function accept(event) {
+        const key = identity(event.pubkey);
+        if (key === excludedIdentity) return;
+        const prior = latest.get(key);
+        if (prior && (prior.created_at > event.created_at ||
+            (prior.created_at === event.created_at && prior.id <= event.id))) return;
+        latest.set(key, event);
+        const profile = decodeProfile(event);
+        if (profile) candidates.set(key, profile);
+        else candidates.delete(key);
+    }
+    const retry = view.querySelector('[data-field="refresh-delegate"]');
+    let pending = null;
+    let selected;
+    lifecycle.cleanup.push(() => {
+        pending?.close();
+        pending = null;
+    });
     const matches = key => {
         try { return identity(input.value.trim().toLowerCase()) === identity(key); }
         catch (_) { return false; }
@@ -66,6 +89,7 @@ export async function setupDelegates(view, lifecycle) {
     const approved = key => verified.has(identity(key));
     function render() {
         view.dispatchEvent(new Event('nostrads:delegate-selection'));
+        if (candidates.size && !status.textContent.startsWith('Loading')) status.textContent = '';
         cards.replaceChildren();
         const sorted = [...candidates.values()].sort((a, b) =>
             Number(approved(b.pubkey)) - Number(approved(a.pubkey))
@@ -78,6 +102,7 @@ export async function setupDelegates(view, lifecycle) {
             card.classList.toggle('is-selected', matches(item.pubkey));
             const select = document.createElement('button');
             select.type = 'button';
+            select.disabled = input.disabled;
             select.className = 'delegate-select';
             select.setAttribute('aria-pressed', String(matches(item.pubkey)));
             const name = document.createElement('strong');
@@ -99,6 +124,7 @@ export async function setupDelegates(view, lifecycle) {
             fees.textContent = feeDescription(item);
             select.appendChild(fees);
             select.addEventListener('click', () => {
+                if (input.disabled) return;
                 input.value = item.pubkey;
                 input.dispatchEvent(new Event('input', {bubbles: true}));
             });
@@ -122,46 +148,62 @@ export async function setupDelegates(view, lifecycle) {
             cards.appendChild(card);
         }
     }
-    async function update() {
-        const version = ++selection;
+    async function update(force = false) {
+        const pubkey = input.value.trim().toLowerCase();
+        if (force !== true && selected === pubkey) return;
+        selected = pubkey;
+        pending?.close();
+        pending = null;
         const excluded = otherDelegate && matches(otherDelegate);
         input.setCustomValidity(excluded ? (config.testmode
             ? 'The production delegate is available in the production console.'
             : 'The demo delegate is available in the demo console.') : '');
-        render();
-        warning.hidden = !input.value.trim() || [...verified].some(matches);
-        if (excluded || !input.value.trim()) return;
-        try {
-            const pubkey = input.value.trim().toLowerCase();
-            const key = identity(pubkey);
-            if (candidates.has(key)) return;
-            const profile = await reader.getNip01Meta(pubkey);
-            if (!lifecycle.active || version !== selection) return;
-            if (!Object.keys(profile).length) return;
-            candidates.set(key, publicProfile(profile, pubkey));
+        warning.hidden = !pubkey || [...verified].some(matches);
+        retry.hidden = excluded || !/^(?:[0-9a-f]{64}|npub1[a-z0-9]{58})$/.test(pubkey);
+        if (retry.hidden) {
             render();
-        } catch (_) {}
+            return;
+        }
+        const network = NostrAds.newConsoleNetwork();
+        pending = network;
+        retry.disabled = true;
+        render();
+        try {
+            const {profiles} = await network.lookupDelegate(relays, pubkey);
+            if (lifecycle.active && pending === network) {
+                for (const event of profiles) if (matches(event.pubkey)) accept(event);
+            }
+        } catch (_) {
+            // The signed directory may still have the selected delegate.
+        } finally {
+            network.close();
+            if (lifecycle.active && pending === network) {
+                pending = null;
+                retry.disabled = false;
+                render();
+            }
+        }
     }
+    retry.addEventListener('click', () => update(true));
     input.addEventListener('input', update);
     input.addEventListener('change', update);
     update();
     status.textContent = 'Loading delegates…';
-    loadDelegateDirectory().then(profiles => {
+    loadDelegateDirectory().then(events => {
         if (!lifecycle.active) return;
-        for (const profile of profiles) {
-            const key = identity(profile.pubkey);
-            if (key !== excludedIdentity) candidates.set(key, profile);
-        }
+        for (const event of events) accept(event);
         status.textContent = candidates.size ? '' : 'No delegates found on these relays. You can enter a public key below.';
-        update();
+        render();
     }).catch(() => {
         if (lifecycle.active) status.textContent = 'Could not load delegates. You can enter a public key below.';
     });
-    return {getProfile(pubkey) {
-        try { return candidates.get(identity(pubkey)) ?? null; }
+    function getProfile(key) {
+        try { return candidates.get(identity(key)) ?? null; }
         catch (_) { return null; }
-    }, getSelectedProfile() {
-        try { return candidates.get(identity(input.value.trim().toLowerCase())) ?? null; }
-        catch (_) { return null; }
-    }};
+    }
+    return {
+        isChecking: () => Boolean(pending),
+        getProfile,
+        getSelectedProfile: () => getProfile(input.value.trim().toLowerCase()),
+    };
 }

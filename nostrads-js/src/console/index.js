@@ -9,7 +9,7 @@ import showLogin from './components/login.js';
 import { getAds } from './components/adstore.js';
 import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js';
 import connectQr from './components/connect-qr.js';
-import {loadDelegateDirectory} from './components/delegates.js';
+import {loadDelegateDirectory} from './components/delegates.js?v=4';
 import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js';
 
 const workspace = document.querySelector('#workspace');
@@ -205,7 +205,7 @@ async function updateAccount() {
 window.addEventListener('nostrads:session', () => {
     updateAccount();
     if (restoringApproval && getSession()) dialog.close();
-    if (!getSession() || !workspace.querySelector('#adForm')) renderRoute();
+    renderRoute();
 });
 window.addEventListener('nostrads:network', () => {
     updateAccount();
@@ -432,16 +432,18 @@ async function renderRoute() {
         workspace.innerHTML = '<p role="status">Loading campaign editor…</p>';
         try {
             const [{ mountEditor }, response] = await Promise.all([
-                import('./edit/edit.js'),
-                fetch(new URL('./edit/form.html', import.meta.url)),
+                import('./edit/edit.js?v=4'),
+                fetch(new URL('./edit/form.html?v=4', import.meta.url)),
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (epoch !== generation || getSession() !== account) return;
             const params = new URLSearchParams(route.includes('?') ? route.slice(route.indexOf('?') + 1) : '');
             const heading = route === 'new' ? 'New campaign' : params.has('add') ? 'Add creative' : 'Creative details';
-            const help = params.has('add')
-                ? 'This creative runs alongside the others and has its own daily budget.'
-                : 'Each creative has its own bid, budget and end date.';
+            const help = route === 'new'
+                ? 'Add one or more creatives. Each has its own budget and payment settings.'
+                : params.has('add')
+                    ? 'New creatives run alongside the others in this campaign.'
+                    : 'Each creative has its own bid, budget and end date.';
             workspace.innerHTML = `<div class="page-heading"><div><p class="eyebrow">Campaign manager</p><h1>${heading}</h1><p class="muted">${help}</p></div><a class="secondary button" href="#campaigns">← All campaigns</a></div>`;
             const editor = document.createElement('div');
             editor.className = 'editor-view';

@@ -20,10 +20,10 @@ export async function setupWalletBudget(view, lifecycle) {
     const input = view.querySelector('[name="nwc"]');
     const daily = view.querySelector('[name="dailyBudget"]');
     const endDate = view.querySelector('[name="expire_at"]');
-    const status = view.querySelector('#wallet-budget-status');
-    const warning = view.querySelector('#wallet-limit-warning');
-    const detail = view.querySelector('#wallet-budget-warning-detail');
-    const confirm = view.querySelector('#confirm-wallet-limit');
+    const status = view.querySelector('[data-field="wallet-budget-status"]');
+    const warning = view.querySelector('[data-field="wallet-limit-warning"]');
+    const detail = view.querySelector('[data-field="wallet-budget-warning-detail"]');
+    const confirm = view.querySelector('[data-field="confirm-wallet-limit"]');
     const isDemoWallet = () => config.testmode === true && Boolean(config.testmode_config?.nwc)
         && input.value.trim() === config.testmode_config.nwc.trim();
     let version = 0;

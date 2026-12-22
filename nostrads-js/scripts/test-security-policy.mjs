@@ -11,7 +11,7 @@ const fake = 'nostr+walletconnect://' + '3'.repeat(64) + '?relay=wss%3A%2F%2Fexa
 function field(value = '') { return {value, hidden: false, checked: false, textContent: '', dataset: {}, addEventListener() {}}; }
 async function setup(testmode, nwc) {
     globalThis.testConfig = {testmode, testmode_config: {nwc: fake}};
-    const fields = {'[name="nwc"]': field(nwc), '[name="dailyBudget"]': field('100'), '[name="expire_at"]': field('2099-01-01'), '#wallet-budget-status': field(), '#wallet-limit-warning': field(), '#wallet-budget-warning-detail': field(), '#confirm-wallet-limit': field()};
+    const fields = {'[name="nwc"]': field(nwc), '[name="dailyBudget"]': field('100'), '[name="expire_at"]': field('2099-01-01'), '[data-field="wallet-budget-status"]': field(), '[data-field="wallet-limit-warning"]': field(), '[data-field="wallet-budget-warning-detail"]': field(), '[data-field="confirm-wallet-limit"]': field()};
     const life = {active: true, cleanup: []};
     const guard = await setupWalletBudget({querySelector: key => fields[key]}, life);
     return {fields, guard, life};
@@ -26,14 +26,14 @@ for (const amount of [total - 1, total]) {
     for (const changed of [{nwc:fake},{dailyBudget:100001},{expire_at:data.expire_at+86400000}]) {
         assert.throws(()=>item.guard.validatePublishData({...data,...changed}),/changed/);
     }
-    assert.equal(item.fields['#wallet-limit-warning'].hidden, true);
+    assert.equal(item.fields['[data-field="wallet-limit-warning"]'].hidden, true);
     item.life.cleanup.forEach(fn => fn());
 }
 response = {status: 'limited', totalMsats: total + 1, usedMsats: 0, period: 'never'};
 let item = await setup(false, dummy);
 await assert.rejects(item.guard.beforePublish(), /Confirm/);
-assert.equal(item.fields['#wallet-limit-warning'].hidden, false);
-item.fields['#confirm-wallet-limit'].checked = true;
+assert.equal(item.fields['[data-field="wallet-limit-warning"]'].hidden, false);
+item.fields['[data-field="confirm-wallet-limit"]'].checked = true;
 await item.guard.beforePublish();
 response = {status: 'unlimited'};
 await assert.rejects(item.guard.beforePublish(), /Confirm/, 'a changed wallet limit must require renewed confirmation');
@@ -41,7 +41,7 @@ item.life.cleanup.forEach(fn => fn());
 response = {status: 'unlimited'};
 item = await setup(true, dummy);
 await assert.rejects(item.guard.beforePublish(), /Confirm/);
-assert.equal(item.fields['#wallet-limit-warning'].hidden, false);
+assert.equal(item.fields['[data-field="wallet-limit-warning"]'].hidden, false);
 item.life.cleanup.forEach(fn => fn());
 const before = calls;
 item = await setup(true, fake);

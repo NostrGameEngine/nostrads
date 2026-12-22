@@ -168,6 +168,14 @@ try {
         'navigation lost the signer'
     );
     await page.locator('input[name="nwc"]').fill('nostr+walletconnect://must-be-cleared');
+    await page.locator('#add-creative').click();
+    const drafts = page.locator('#creative-list > .creative');
+    await drafts.nth(1).locator('[name="nwc"]').waitFor();
+    assert.equal(await drafts.nth(1).locator('[name="nwc"]').inputValue(), '', 'copied another creative’s wallet');
+    assert.equal(await drafts.nth(0).locator('[name="nwc"]').inputValue(), 'nostr+walletconnect://must-be-cleared');
+    const delegate = await drafts.nth(0).locator('[name="delegate"]').inputValue();
+    await drafts.nth(1).locator('[name="delegate"]').fill(pubkey);
+    assert.equal(await drafts.nth(0).locator('[name="delegate"]').inputValue(), delegate);
     const storage = await page.evaluate(() =>
         JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } })
     );

@@ -15,6 +15,8 @@ for (const url of ['http://delegate.example/confirm', endpoint + '?secret=bad', 
 }
 assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {}}), null);
 const landing = 'https://advertiser.example/landing';
+const suffix = bid.slice(0, 24);
+const variable = 'NOSTRADS_CONFIRMATION_SECRET_' + suffix.toUpperCase();
 const script = browserConfirmationSnippet(bid);
 assert(script.startsWith('<script>') && script.endsWith('</script>'));
 assert(!script.includes(secret) && !script.includes(endpoint), 'browser snippet includes server-only data');
@@ -34,6 +36,42 @@ assert.equal(browserRequest.options.mode, 'same-origin');
 assert.equal(browserRequest.options.redirect, 'error');
 assert.deepEqual(JSON.parse(browserRequest.options.body), {offer_id: offer});
 
+// Two creatives can point at the same landing page and use different delegates.
+const markers = ['3'.repeat(32), '4'.repeat(32)];
+const ids = [bid, 'c'.repeat(64)];
+const urls = markers.map(marker => landing + '?nostrads_creative=' + marker);
+const visits = [];
+const handlers = [];
+const secrets = [secret, '02'.repeat(32)];
+const confirmations = [];
+const sandbox = vm.createContext({
+    app: {use(fn) { handlers.push(fn); }},
+    require: createRequire(import.meta.url), Buffer, Date, AbortSignal, setTimeout, console,
+    process: {env: Object.fromEntries(ids.map((id,i) => ['NOSTRADS_CONFIRMATION_SECRET_' + id.slice(0,24).toUpperCase(), secrets[i]]))},
+    async fetch(url, options) {confirmations.push({url, options}); return {ok:true,status:200};}
+});
+for (const [i, id] of ids.entries()) {
+    const html = browserConfirmationSnippet(id, urls[i]);
+    vm.runInNewContext(html.slice(8,-9), {
+        URL, URLSearchParams, location:new URL(urls[1] + '&nostrads_offer=' + offer),
+        async fetch(url) { visits.push(url.pathname); }
+    });
+    vm.runInContext(confirmationSnippet('node', endpoint, id, urls[i]), sandbox);
+}
+assert.deepEqual(visits, ['/nostrads/confirm/' + ids[1]]);
+const sharedResponse = new EventEmitter();
+sharedResponse.statusCode = 200;
+for (const handler of handlers) handler({method:'GET',path:'/landing',
+    query:{nostrads_offer:offer,nostrads_creative:markers[1]}},sharedResponse,()=>{});
+sharedResponse.emit('finish');
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(confirmations.length,1);
+const matching = JSON.parse(confirmations[0].options.body);
+assert.equal(matching.bid_id, ids[1]);
+assert.equal(confirmations[0].options.headers['X-NostrAds-Signature'],
+    createHmac('sha256',Buffer.from(secrets[1],'hex'))
+        .update(`nostrads-click\n${ids[1]}\n${offer}\n${matching.timestamp}`).digest('hex'));
+
 const signedRequests = [];
 let routeHandler;
 const nodeEndpoint = confirmationSnippet('node', endpoint, bid, landing, 'browser');
@@ -45,7 +83,7 @@ vm.runInNewContext(nodeEndpoint, {
     require(name) {
         if (name === 'express') return {json({limit}) {assert.equal(limit, 256); return () => {}; }};
         return createRequire(import.meta.url)(name);
-    }, process: {env: {NOSTRADS_CONFIRMATION_SECRET: secret}},
+    }, process: {env: {[variable]: secret}},
     Buffer, Date, AbortSignal, setTimeout, console,
     async fetch(url, options) {signedRequests.push({url, options}); return {ok: true, status: 200};}
 });
@@ -74,7 +112,7 @@ let middleware;
 const node = confirmationSnippet('node', endpoint, bid, 'https://advertiser.example/landing?existing=1#section');
 vm.runInNewContext(node, {
     app: {use(callback) { middleware = callback; }},
-    require: createRequire(import.meta.url), process: {env: {NOSTRADS_CONFIRMATION_SECRET: secret}},
+    require: createRequire(import.meta.url), process: {env: {[variable]: secret}},
     Buffer, Date, AbortSignal, setTimeout, console,
     async fetch(url, options) { requests.push({url, options}); return {ok: true, status: 200}; }
 });
@@ -101,7 +139,7 @@ for (const input of [undefined, 'invalid', [offer]]) {
     ignored.emit('finish');
 }
 assert.equal(requests.length, 1, 'malformed offer ID triggered a confirmation');
-const python = confirmationSnippet('python', endpoint, bid, 'https://advertiser.example/landing');
+const python = confirmationSnippet('python', endpoint, bid, urls[0]);
 const pythonEndpoint = confirmationSnippet('python', endpoint, bid, landing, 'browser');
 const checked = spawnSync('python3', ['-c', 'import ast,sys; ast.parse(sys.stdin.read())'], {input: python, encoding: 'utf8'});
 assert.equal(checked.status, 0, checked.stderr);
@@ -118,7 +156,10 @@ requests.post = post
 requests.RequestException = Exception
 sys.modules['requests'] = requests
 flask = types.ModuleType('flask')
-flask.request = types.SimpleNamespace(method='GET', path='/landing', args={'nostrads_offer': data['offer']})
+class Params(dict):
+    def getlist(self, name):
+        return [self.get(name)]
+flask.request = types.SimpleNamespace(method='GET', path='/landing', args=Params(nostrads_offer=data['offer'], nostrads_creative='${markers[0]}'))
 sys.modules['flask'] = flask
 class App:
     def after_request(self, callback):
@@ -126,11 +167,11 @@ class App:
     def post(self, path):
         assert path == '/nostrads/confirm/' + data['bid']
         return lambda callback: callback
-os.environ['NOSTRADS_CONFIRMATION_SECRET'] = data['secret']
+os.environ['${variable}'] = data['secret']
 namespace = {'app': App()}
 exec(data['source'], namespace)
 response = types.SimpleNamespace(status_code=200)
-assert namespace['nostrads_landing_response'](response) is response
+assert namespace['nostrads_landing_response_${suffix}'](response) is response
 assert len(calls) == 1
 url, options = calls[0]
 body = options['json']
@@ -140,16 +181,16 @@ expected = hmac.new(bytes.fromhex(data['secret']), message.encode(), hashlib.sha
 assert options['headers']['X-NostrAds-Signature'] == expected
 assert options['allow_redirects'] is False
 flask.request.method = 'POST'
-namespace['nostrads_landing_response'](response)
+namespace['nostrads_landing_response_${suffix}'](response)
 assert len(calls) == 1
 calls.clear()
 exec(data['browser_source'], namespace)
 flask.request.headers = {'Origin': 'https://unrelated.example'}
 flask.request.is_json = True
 flask.request.stream = BytesIO(json.dumps({'offer_id': data['offer']}).encode())
-assert namespace['nostrads_click_endpoint']() == ('', 403)
+assert namespace['nostrads_click_endpoint_${suffix}']() == ('', 403)
 flask.request.headers['Origin'] = 'https://advertiser.example'
-assert namespace['nostrads_click_endpoint']() == ('', 204)
+assert namespace['nostrads_click_endpoint_${suffix}']() == ('', 204)
 assert len(calls) == 1 and calls[0][0] == data['endpoint']
 body = calls[0][1]['json']
 assert body['bid_id'] == data['bid'] and body['offer_id'] == data['offer']
@@ -157,7 +198,7 @@ message = 'nostrads-click\\n' + body['bid_id'] + '\\n' + body['offer_id'] + '\\n
 assert calls[0][1]['headers']['X-NostrAds-Signature'] == hmac.new(bytes.fromhex(data['secret']), message.encode(), hashlib.sha256).hexdigest()
 `], {input: JSON.stringify({source: python, browser_source: pythonEndpoint, endpoint, bid, offer, secret}), encoding: 'utf8'});
 assert.equal(exercised.status, 0, exercised.stderr);
-const php = confirmationSnippet('php', endpoint, bid, 'https://advertiser.example/landing');
+const php = confirmationSnippet('php', endpoint, bid, urls[0]);
 const phpEndpoint = confirmationSnippet('php', endpoint, bid, landing, 'browser');
 assert(php.includes("hex2bin($secret)"));
 for (const snippet of [node, python, php]) {
@@ -182,8 +223,9 @@ function curl_exec($handle) { return '{}'; }
 function curl_getinfo($handle,$option) { return 200; }
 function curl_close($handle) {}
 $_GET['nostrads_offer']='${offer}';
+$_GET['nostrads_creative']='${markers[0]}';
 $_SERVER['REQUEST_METHOD']='GET';
-putenv('NOSTRADS_CONFIRMATION_SECRET=${secret}');
+putenv('${variable}=${secret}');
 ${php.replace(/^<\?php/, '').replace(/\?>$/, '')}
 if(count($captured)!==1) throw new \\RuntimeException('Confirmation missing');
 [$url,$options]=$captured[0];
