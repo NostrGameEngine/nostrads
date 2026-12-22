@@ -25,11 +25,11 @@ export function safeImageUrl(value, allowedOrigins = []) {
         }
     }
     const url = parseAbsoluteUrl(value);
-    if (!url) return null;
+    if (!url || url.username || url.password) return null;
     if (
         IMAGE_PROTOCOLS.has(url.protocol) &&
         typeof window !== "undefined" &&
-        (url.origin === window.location.origin || allowedOrigins.includes(url.origin))
+        allowedOrigins.includes(url.origin)
     ) return url.href;
     if (url.protocol === "blob:" && typeof window !== "undefined" && url.origin === window.location.origin) {
         return url.href;
@@ -55,7 +55,8 @@ function renderEvent(
     }
     const tags = bid.tags || [];
     const mimeType = tags.find(tag => tag[0] === 'm')?.[1];
-    const payload = content.payload;
+    // Only the worker can resolve a signed image to a trusted download origin.
+    const payload = mimeType?.startsWith("image/") ? options.imageUrl : content.payload;
     const description = content.description || "";
     const actionType = tags.find(tag => tag[0] === 'k')?.[1];
     const callToAction = content.call_to_action
@@ -147,16 +148,16 @@ function render(
             markRendered();
         };
         image.onerror = () => errorCallback("Ad image failed to load");
-        if (options.verifyImage) {
+        if (safePayload.startsWith("https:") || options.verifyImage) {
             const controller = new AbortController();
             disposer.push(() => controller.abort());
-            verifiedImage(safePayload, mimeType, controller.signal).then(blob => {
+            fetchImage(safePayload, controller.signal, options.verifyImage).then(blob => {
                 if (!active) return;
                 imageSource = URL.createObjectURL(blob);
                 disposer.push(() => URL.revokeObjectURL(imageSource));
                 image.src = imageSource;
             }).catch(() => {
-                if (active) errorCallback("Could not verify the moderated image");
+                if (active) errorCallback(options.verifyImage ? "Could not verify the image" : "Ad image failed to load");
             });
         } else {
             image.src = safePayload;
@@ -252,13 +253,16 @@ export default {
     renderEvent
 };
 
-// Render the exact bytes reviewed by the moderator, even if the host later replaces the file.
-async function verifiedImage(url, mime, signal) {
-    const hash = new URL(url).pathname.match(/\/([0-9a-f]{64})(?:\.[a-z0-9]+)?$/i)?.[1];
-    if (!hash) throw new Error("Missing image digest");
-    const bytes = hash.match(/../g).map(pair => parseInt(pair, 16));
-    const integrity = "sha256-" + btoa(String.fromCharCode(...bytes));
-    const response = await fetch(url, {integrity, signal, credentials: "omit", referrerPolicy: "no-referrer"});
+// Load once, without redirecting the viewer or forwarding their cookies to an image host.
+export async function fetchImage(url, signal, verify = false) {
+    const request = {signal, credentials: "omit", referrerPolicy: "no-referrer", redirect: "error"};
+    if (verify) {
+        const hash = new URL(url).pathname.match(/\/([0-9a-f]{64})(?:\.[a-z0-9]+)?$/i)?.[1];
+        if (!hash) throw new Error("Missing image digest");
+        const bytes = hash.match(/../g).map(pair => parseInt(pair, 16));
+        request.integrity = "sha256-" + btoa(String.fromCharCode(...bytes));
+    }
+    const response = await fetch(url, request);
     if (!response.ok) throw new Error("Image unavailable");
-    return new Blob([await response.arrayBuffer()], {type: mime});
+    return response.blob();
 }

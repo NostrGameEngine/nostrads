@@ -12,14 +12,19 @@
   "default_relays": [
     "wss://relay.ngengine.org",
     "wss://relay2.ngengine.org",
-    "wss://nostr.rblb.it",
     "wss://relay.primal.net",
-    "wss://nos.lol"
+    "wss://relay.damus.io",
+    "wss://relay.nostr.net",
+    "wss://relay.nostr.com",
+    "wss://relay.snort.social",
+    "wss://nostr.oxtr.dev"
   ],
   "default_blossom_relays": [
     "https://blossom.band",
     "https://blossom.azzamo.media",
-    "https://24242.io"
+    "https://24242.io",
+    "https://blossom.primal.net",
+    "https://blossom.yakihonne.com"
   ],
   "blossom_image_origins": {
     "https://blossom.band": [

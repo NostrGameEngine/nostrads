@@ -50,8 +50,9 @@ executor.registerMethod('initDisplay', async (globalOptions) => {
         displayClient = await NostrAds.newDisplayClient(relays, auth, (offerId)=>{
             executor.triggerCallback("invalidateAd", offerId);
             delete offerCallbacks[offerId]; // remove the callback for this offer
-        });
-    } 
+        }, globalOptions.allowedImageOrigins);
+    }
+    return displayClient.allowedImageOrigins;
 });
 
 
@@ -83,7 +84,7 @@ executor.registerMethod('loadAd', async (adspaceInput) => {
     // if(!registeredSpace)  throw new Error(`Adspace with uid ${adspaceInput.uid} is not registered.`);
     return new Promise((resolve, reject) => {
          displayClient.loadAd( adspaceInput ,
-             (offerId, bid, successCallback, errorCallback) => {
+             (offerId, bid, successCallback, errorCallback, imageUrl) => {
                  offerCallbacks[offerId] = (v) => {
                      delete offerCallbacks[offerId]; // remove the callback after use
                      if (v) {
@@ -94,7 +95,7 @@ executor.registerMethod('loadAd', async (adspaceInput) => {
                      }
 
                  }
-                 resolve([bid, offerId]);
+                 resolve([bid, offerId, imageUrl]);
 
              }).catch((error) => {
                 console.error("Error loading ad:", error);

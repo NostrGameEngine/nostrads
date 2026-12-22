@@ -1,5 +1,5 @@
 import Renderer, { safeLinkUrl, safeImageUrl } from '../ad-render.js';
-import { defaultDelegate, getConfig, getImageOrigins } from '../components/options.js';
+import { defaultDelegate, getConfig, getImageOrigins, previewImageUrl } from '../components/options.js';
 import { setupDelegates } from '../components/delegates.js?v=4';
 import { setupWalletBudget } from '../components/wallet-budget.js?v=4';
 import { setupClickConfirmation } from '../components/click-confirmation.js?v=4';
@@ -227,7 +227,7 @@ function setupPreview(view, lifecycle) {
     mimeTypeEl.dispatchEvent(new Event('change'));
 
     let previewDisposers = [];
-    let previewImageUrl = null;
+    let localImageUrl = null;
     let previewVersion = 0;
     function fit() {
         if (!dialog.open || !lifecycle.active) return;
@@ -244,7 +244,7 @@ function setupPreview(view, lifecycle) {
     lifecycle.cleanup.push(() => resizeObserver.disconnect());
     lifecycle.cleanup.push(() => {
         previewDisposers.forEach((dispose) => dispose());
-        if (previewImageUrl) URL.revokeObjectURL(previewImageUrl);
+        if (localImageUrl) URL.revokeObjectURL(localImageUrl);
     });
     const update = async () => {
         const version = ++previewVersion;
@@ -256,8 +256,11 @@ function setupPreview(view, lifecycle) {
         }
         previewDisposers.forEach((dispose) => dispose());
         previewDisposers = [];
-        if (previewImageUrl) URL.revokeObjectURL(previewImageUrl);
-        previewImageUrl = data.payload?.startsWith('blob:') ? data.payload : null;
+        if (localImageUrl) URL.revokeObjectURL(localImageUrl);
+        localImageUrl = data.payload?.startsWith('blob:') ? data.payload : null;
+        if (data.mimeType?.startsWith('image/') && data.payload && !localImageUrl) {
+            data.payload = previewImageUrl(data.payload, imageOrigins);
+        }
         if (data.payload) {
             previewDisposers = Renderer.render(
                 previewEl,
