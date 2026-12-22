@@ -16,3 +16,6 @@ nostrads-js/src/nostrads-worker.js*
 nostrads-js/src/embed-integrity.json
 trash
 
+
+# Local Cloudflare Tunnel configuration
+nostrads-delegate/.env

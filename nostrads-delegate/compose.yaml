@@ -1,0 +1,24 @@
+# Build the JAR with ../gradlew :nostrads-delegate:shadowJar first.
+# Configure the tunnel hostname to forward to http://127.0.0.1:8090.
+# Keep TUNNEL_TOKEN and NOSTRADS_CONFIRMATION_URL in a private .env file.
+services:
+  delegate:
+    build: .
+    restart: unless-stopped
+    command:
+      - --confirmation-url
+      - ${NOSTRADS_CONFIRMATION_URL:?Set the HTTPS /v1/confirm URL configured in your tunnel}
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    volumes:
+      - delegate-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  delegate-data:

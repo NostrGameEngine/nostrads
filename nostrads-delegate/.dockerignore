@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!entrypoint.sh
+!dist/
+!dist/portable/
+!dist/portable/nostrads-delegate-fat-all.jar

@@ -209,6 +209,13 @@ You can configure it by appending arguments to the command line, for example, th
     ghcr.io/nostrgameengine/nostrads/nostrads-delegate:latest --help
 ```
 
+To offer [website confirmation](NIP-AD.md#destination-server-click-confirmation),
+pass `--confirmation-url https://delegate.example/v1/confirm` and forward that
+URL to `http://127.0.0.1:8090/v1/confirm` inside the container. The bundled
+Cloudflare Tunnel starts when you set `TUNNEL_TOKEN` or `TUNNEL_TOKEN_FILE`.
+The [Compose example](nostrads-delegate/compose.yaml) reads the public URL
+from `NOSTRADS_CONFIRMATION_URL`. Keep the tunnel token private.
+
 To collect a fee for each successful negotiation, we can use:
 
 ```
