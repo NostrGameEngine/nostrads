@@ -1,6 +1,6 @@
 import Renderer, { safeLinkUrl, safeImageUrl } from '../ad-render.js';
 import { getSession, createClient } from '../components/session.js';
-import { getConfig, getRelays, getBlossomEndpoints, getImageOrigins } from '../components/options.js';
+import { defaultDelegate, getConfig, getRelays, getBlossomEndpoints, getImageOrigins } from '../components/options.js';
 
 import showError from '../components/error.js';
 import { saveAd, deleteAd } from '../components/adstore.js';
@@ -209,12 +209,11 @@ async function loadProps(view, urlParams, lifecycle) {
 
         const config = await getConfig();
         if (!lifecycle.active) return editable;
-        const isTestMode = !!config.testmode;
+        const isTestMode = config.testmode;
 
         const delegateInput = view.querySelector('input[name="delegate"]');
-        const defaultDelegate = isTestMode ? config.testmode_config?.default_delegate || config.default_delegate : config.default_delegate;
-        if (delegateInput.value === '' && defaultDelegate) {
-            delegateInput.value = defaultDelegate;
+        if (delegateInput.value === '') {
+            delegateInput.value = defaultDelegate(config) || '';
         }
 
         if (isTestMode) {
@@ -406,10 +405,11 @@ async function showNewForm(view, urlParams, lifecycle) {
             saveBtn.disabled = true;
             await walletBudget.beforePublish();
             if (!lifecycle.active) return;
-            const confirmationSecret = clickConfirmation.beforePublish();
             const client = await getClient();
             const data = await getData(view, client);
+            if (!lifecycle.active || !adForm.reportValidity()) return;
             walletBudget.validatePublishData(data);
+            const confirmationSecret = clickConfirmation.beforePublish();
             data.confirmationSecret = confirmationSecret;
             if (confirmationSecret) {
                 const target = new URL(data.link);

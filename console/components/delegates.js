@@ -1,6 +1,7 @@
 import NostrAds from '../nostr-ads.js';
 import {getConfig, getRelays} from './options.js';
 import {safeLinkUrl} from '../ad-render.js';
+import {confirmationEndpoint} from './click-confirmation.js';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,
@@ -52,6 +53,8 @@ export async function setupDelegates(view, lifecycle) {
     const status = view.querySelector('#delegate-search-status');
     const identity = key => key.startsWith('npub1') ? key : NostrAds.publicKeyToBech32(key);
     const verified = new Set((config.verified_delegates ?? []).map(identity));
+    const otherDelegate = config.testmode ? config.default_delegate : config.testmode_config?.default_delegate;
+    const excludedIdentity = otherDelegate ? identity(otherDelegate) : null;
     const candidates = new Map();
     const reader = NostrAds.newAdvertiserClient(relays, '', []);
     lifecycle.cleanup.push(() => reader.close());
@@ -99,8 +102,7 @@ export async function setupDelegates(view, lifecycle) {
                 input.value = item.pubkey;
                 input.dispatchEvent(new Event('input', {bubbles: true}));
             });
-            const confirmation = item['nostrads:click_confirmation'];
-            if (confirmation?.version === 1 && safeLinkUrl(confirmation.url)) {
+            if (confirmationEndpoint(item)) {
                 const capability = document.createElement('span');
                 capability.className = 'delegate-fees';
                 capability.textContent = 'Website click confirmation';
@@ -122,9 +124,13 @@ export async function setupDelegates(view, lifecycle) {
     }
     async function update() {
         const version = ++selection;
+        const excluded = otherDelegate && matches(otherDelegate);
+        input.setCustomValidity(excluded ? (config.testmode
+            ? 'The production delegate is available in the production console.'
+            : 'The demo delegate is available in the demo console.') : '');
         render();
         warning.hidden = !input.value.trim() || [...verified].some(matches);
-        if (!input.value.trim()) return;
+        if (excluded || !input.value.trim()) return;
         try {
             const pubkey = input.value.trim().toLowerCase();
             const key = identity(pubkey);
@@ -142,8 +148,10 @@ export async function setupDelegates(view, lifecycle) {
     status.textContent = 'Loading delegates…';
     loadDelegateDirectory().then(profiles => {
         if (!lifecycle.active) return;
-        const otherMode = config.testmode ? config.default_delegate : config.testmode_config?.default_delegate;
-        for (const profile of profiles) if (profile.pubkey !== otherMode) candidates.set(identity(profile.pubkey), profile);
+        for (const profile of profiles) {
+            const key = identity(profile.pubkey);
+            if (key !== excludedIdentity) candidates.set(key, profile);
+        }
         status.textContent = candidates.size ? '' : 'No delegates found on these relays. You can enter a public key below.';
         update();
     }).catch(() => {

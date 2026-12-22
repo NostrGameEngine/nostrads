@@ -165,8 +165,14 @@
                 required
             />
             <p id="delegate-trust-warning" class="wallet-warning" hidden>This delegate is not verified by NostrAds. It receives your NWC connection and can spend its allowance or fail to pay publishers. Only choose a provider you trust.</p>
-            <label class="wallet-confirm"><input type="checkbox" id="click-confirmation" name="clickConfirmation" alias="click_confirmation" disabled><span>Require confirmation from my website before paying for a click</span></label>
-            <p id="click-confirmation-status" class="muted" role="status">Choose a delegate that supports website confirmation.</p>
+            <div class="click-confirmation-option">
+                <label for="click-confirmation">
+                    <input type="checkbox" id="click-confirmation" name="clickConfirmation" alias="click_confirmation"
+                        aria-describedby="click-confirmation-status" disabled>
+                    <span>Require website confirmation</span>
+                </label>
+                <p id="click-confirmation-status" role="status">Select a delegate to check availability.</p>
+            </div>
             <details id="confirmation-setup" hidden>
                 <summary>Website setup code</summary>
                 <p>Install this on your website’s server. Keep the secret in the server environment, away from public JavaScript.</p>

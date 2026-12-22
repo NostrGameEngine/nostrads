@@ -129,10 +129,16 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
         const profile = delegates.getSelectedProfile();
         const endpoint = confirmationEndpoint(profile);
         toggle.disabled = readonly || (!endpoint && !toggle.checked);
-        status.textContent = endpoint
-            ? 'Pay only after your website confirms the visit. Requires server setup.'
-            : toggle.checked ? 'Choose a delegate that supports website confirmation, or turn confirmation off.'
-                : 'Choose a delegate that supports website confirmation to enable it.';
+        status.dataset.state = endpoint ? 'available' : 'unavailable';
+        if (endpoint) {
+            status.textContent = 'Pay for a click after your website confirms the visit. Server setup is required.';
+        } else if (toggle.checked && !readonly) {
+            status.textContent = 'Choose a delegate with website confirmation or clear this checkbox before publishing.';
+        } else if (profile) {
+            status.textContent = 'Website confirmation is unavailable with this delegate. Select a delegate that offers it.';
+        } else {
+            status.textContent = 'Website confirmation becomes available when the selected delegate advertises support.';
+        }
         details.hidden = !(published && JSON.parse(published.content).click_confirmation);
         renderCode();
     }

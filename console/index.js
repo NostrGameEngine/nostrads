@@ -196,7 +196,10 @@ async function updateAccount() {
     document.querySelector('#logout').hidden = !getSession();
     const relays = await getRelays();
     document.querySelector('#network-summary').textContent = `${relays.length} configured relays`;
-    document.querySelector('#demo-badge').hidden = !(await getConfig()).testmode;
+    const isDemo = (await getConfig()).testmode;
+    document.body.classList.toggle('console-demo', isDemo);
+    document.querySelector('#demo-badge').hidden = !isDemo;
+    document.querySelector('#demo-banner').hidden = !isDemo;
 }
 window.addEventListener('nostrads:session', () => {
     updateAccount();
