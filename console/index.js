@@ -25,6 +25,13 @@ function openLogin() {
     if (!dialog.open) dialog.showModal();
 }
 window.addEventListener('nostrads:login-request', openLogin);
+window.addEventListener('nostrads:unlock-request', ({ detail }) => {
+    openLogin();
+    dialog.querySelector('[data-method="ncryptsec"]').click();
+    document.querySelector('#encrypted-key').value = detail.encryptedKey;
+    document.querySelector('#auth-status').textContent = 'Enter your password to unlock your account.';
+    document.querySelector('#key-password').focus();
+});
 document.querySelector('#login').addEventListener('click', () => {
     if (!getSession()) openLogin();
     else {
@@ -329,7 +336,7 @@ async function dashboard(epoch) {
             }
             const heading = document.createElement('div');
             heading.className = 'campaign-columns';
-            for (const title of ['Campaign', 'Status', 'Bid / action', 'End date', '']) heading.append(textCell(title));
+            for (const title of ['Campaign', 'Status', 'Bid / click', 'End date', '']) heading.append(textCell(title));
             list.append(heading);
             for (const item of visible) {
                 const row = document.createElement('button');
@@ -370,8 +377,7 @@ async function dashboard(epoch) {
                 );
                 bid.append(
                     textCell(
-                        { link: 'per click', view: 'per view', attention: 'per attention' }[item.action] ||
-                            'per action',
+                        'per click',
                         'muted'
                     )
                 );

@@ -6,6 +6,7 @@ import showError from '../components/error.js';
 import { saveAd, deleteAd } from '../components/adstore.js';
 import {setupDelegates} from '../components/delegates.js';
 import {setupWalletBudget} from '../components/wallet-budget.js';
+import {setupClickConfirmation} from '../components/click-confirmation.js';
 
 function getReplacementContext(urlParams) {
     const payload = urlParams.get('see') || urlParams.get('edit');
@@ -32,7 +33,7 @@ async function getData(view, ads) {
     const inputEls = getInputs(view);
     const data = {};
     for (const inputEl of inputEls) {
-        if (!inputEl.name || inputEl.disabled || inputEl.style.display === 'none') continue;
+        if (!inputEl.name || (inputEl.disabled && ads) || inputEl.style.display === 'none') continue;
         if (inputEl.type === 'file' && inputEl.files.length > 0) {
             const file = inputEl.files[0];
             if (file.type.startsWith('image/')) {
@@ -86,15 +87,17 @@ async function getData(view, ads) {
                 .map((s) => s.trim())
                 .filter((s) => s.length > 0);
         } else if (cnvTo === 'sats') {
-            const value = parseFloat(data[inputEl.name]) * 1000; // Convert to millisatoshis
+            const raw = parseFloat(data[inputEl.name]) * 1000; // Convert to millisatoshis
+            const value = inputEl.name === 'maxRoutingFeeMsats' ? Math.round(raw) : raw;
             data[inputEl.name] = value;
         }
 
-        if (!data[inputEl.name] || (Array.isArray(data[inputEl.name]) && data[inputEl.name].length === 0)) {
+        if ((!data[inputEl.name] && !(inputEl.name === 'maxRoutingFeeMsats' && data[inputEl.name] === 0)) || (Array.isArray(data[inputEl.name]) && data[inputEl.name].length === 0)) {
             data[inputEl.name] = null;
         }
     }
 
+    data.actionType = 'click';
     data.maxPayouts = 3; // per offerer
     data.payoutResetInterval = 3600; // in seconds
 
@@ -384,7 +387,10 @@ async function showNewForm(view, urlParams, lifecycle) {
         return ads;
     };
 
-    await setupDelegates(view, lifecycle);
+    const delegates = await setupDelegates(view, lifecycle);
+    if (!lifecycle.active) return;
+    const clickConfirmation = setupClickConfirmation(view, lifecycle, delegates,
+        async event => (await getClient()).getConfirmationSetup(event), replacementContext?.event);
     const walletBudget = await setupWalletBudget(view, lifecycle);
     if (!lifecycle.active) return;
 
@@ -400,8 +406,15 @@ async function showNewForm(view, urlParams, lifecycle) {
             saveBtn.disabled = true;
             await walletBudget.beforePublish();
             if (!lifecycle.active) return;
+            const confirmationSecret = clickConfirmation.beforePublish();
             const client = await getClient();
             const data = await getData(view, client);
+            data.confirmationSecret = confirmationSecret;
+            if (confirmationSecret) {
+                const target = new URL(data.link);
+                target.searchParams.set('nostrads_offer', '$OFFER_ID');
+                data.link = target.href.replace('%24OFFER_ID', '$OFFER_ID');
+            }
             if (!lifecycle.active) return;
             const event = await client.publish(data);
             if (!lifecycle.active) return;
@@ -412,7 +425,10 @@ async function showNewForm(view, urlParams, lifecycle) {
             }
 
             client.close();
-            location.hash = 'campaigns';
+            if (clickConfirmation.published(event)) {
+                saveBtn.hidden = true;
+                for (const input of adForm.querySelectorAll('input[name], select[name], textarea[name]')) input.disabled = true;
+            } else location.hash = 'campaigns';
         } catch (err) {
             console.error('Error publishing bid:', err);
             showError(view, err);
@@ -463,15 +479,6 @@ async function showNewForm(view, urlParams, lifecycle) {
     });
 
     // Keep inactive payload fields out of validation and publication.
-    const actionTypeEl = adForm.querySelector('select[name="actionType"]');
-    const actionDescription = adForm.querySelector('#actionDesc');
-
-    actionTypeEl.addEventListener('change', (e) => {
-        const titleAttribute = e.target.selectedOptions[0].getAttribute('title');
-        actionDescription.textContent = titleAttribute || 'No description available.';
-    });
-    actionTypeEl.dispatchEvent(new Event('change'));
-
     const mimeTypeEl = adForm.querySelector('select[name="mimeType"]');
     const payloadTextEl = adForm.querySelector('#payloadText');
     const payloadImageEl = adForm.querySelector('#payloadImage');
@@ -539,9 +546,7 @@ async function showNewForm(view, urlParams, lifecycle) {
         previewImageUrl = data.payload?.startsWith('blob:') ? data.payload : null;
         const summary = view.querySelector('#publish-summary');
         if (summary)
-            summary.textContent = `Bid ${(data.bid || 0) / 1000} sats per ${
-                { link: 'click', view: 'view', attention: 'engagement' }[data.actionType] || 'action'
-            } · Daily budget ${(data.dailyBudget || 0) / 1000} sats`;
+            summary.textContent = `Bid ${(data.bid || 0) / 1000} sats per click · Daily budget ${(data.dailyBudget || 0) / 1000} sats`;
         if (data.payload) {
             previewDisposers = Renderer.render(
                 previewEl,

@@ -45,7 +45,14 @@ function renderEvent(
     options = {}
 ) {
     const content = JSON.parse(bid.content);
-    const link = content.link;
+    let link = content.link;
+    if (typeof link === 'string' && link.includes('$OFFER_ID') && !options.noLink) {
+        if (!/^[0-9a-f]{64}$/.test(options.offerId || '')) {
+            errorCallback('Missing accepted offer for this ad');
+            return [];
+        }
+        link = link.replaceAll('$OFFER_ID', options.offerId);
+    }
     const tags = bid.tags || [];
     const mimeType = tags.find(tag => tag[0] === 'm')?.[1];
     const payload = content.payload;
@@ -91,8 +98,6 @@ function render(
     let active = true;
     disposer.push(() => { active = false; });
     let successSent = false;
-    let viewabilityTimer = null;
-    let updateViewability = () => {};
 
     const reportSuccess = () => {
         if (active && !successSent) {
@@ -107,9 +112,12 @@ function render(
     const markRendered = () => {
         if (!active) return;
         rendered = true;
-        if (actionType === "view") reportSuccess();
-        updateViewability();
     };
+
+    if (actionType !== "click") {
+        errorCallback("Unsupported ad action");
+        return disposer;
+    }
 
     if (!safeLink) {
         console.error("Unsafe ad link rejected");
@@ -198,7 +206,7 @@ function render(
             e.stopPropagation();
             // Best-effort browser hygiene, not remote proof of human activity.
             if (!active || !rendered || !e.isTrusted) return;
-            if (actionType === "link") {
+            if (actionType === "click") {
                 reportSuccess();
             }
             window.open(safeLink, '_blank', 'noopener,noreferrer');
@@ -218,45 +226,6 @@ function render(
             if (previousRole === null) el.removeAttribute('role');
             else el.setAttribute('role', previousRole);
         });
-    }
-
-    if (actionType === "attention") {
-        let currentEntry = null;
-        const isViewable = () =>
-            active && rendered &&
-            currentEntry?.isIntersecting &&
-            currentEntry.intersectionRatio >= 0.5 &&
-            document.visibilityState === "visible" &&
-            document.hasFocus();
-        updateViewability = () => {
-            if (isViewable() && viewabilityTimer === null) {
-                viewabilityTimer = setTimeout(() => {
-                    viewabilityTimer = null;
-                    if (isViewable()) {
-                        reportSuccess();
-                        observer.disconnect();
-                    }
-                }, 1000);
-            } else if (!isViewable() && viewabilityTimer !== null) {
-                clearTimeout(viewabilityTimer);
-                viewabilityTimer = null;
-            }
-        };
-        const observer = new IntersectionObserver((entries) => {
-            currentEntry = entries[entries.length - 1] || null;
-            updateViewability();
-        }, {threshold: [0.5]});
-        document.addEventListener("visibilitychange", updateViewability);
-        window.addEventListener("blur", updateViewability);
-        window.addEventListener("focus", updateViewability);
-        disposer.push(() => {
-            if (viewabilityTimer !== null) clearTimeout(viewabilityTimer);
-            observer.disconnect();
-            document.removeEventListener("visibilitychange", updateViewability);
-            window.removeEventListener("blur", updateViewability);
-            window.removeEventListener("focus", updateViewability);
-        });
-        observer.observe(el);
     }
 
     if (mimeType === "text/plain") markRendered();
