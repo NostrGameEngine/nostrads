@@ -4,19 +4,28 @@ import { defaultDelegate, getConfig, getRelays, getBlossomEndpoints, getImageOri
 
 import showError from '../components/error.js';
 import { saveAd, deleteAd } from '../components/adstore.js';
+import { campaignIdentity, campaignName, newCampaignId, openCreative } from '../components/campaigns.js';
 import {setupDelegates} from '../components/delegates.js';
 import {setupWalletBudget} from '../components/wallet-budget.js';
 import {setupClickConfirmation} from '../components/click-confirmation.js';
 
-function getReplacementContext(urlParams) {
-    const payload = urlParams.get('see') || urlParams.get('edit');
-    if (!payload) {
-        return null;
+function editorContext(params) {
+    const modes = ['see', 'edit', 'add'].filter((mode) => params.has(mode));
+    if (!modes.length) return { mode: 'new', event: {}, content: {} };
+    if (modes.length !== 1) throw new Error('Invalid editor mode.');
+    const mode = modes[0];
+    const event = JSON.parse(decodeURIComponent(params.get(mode)));
+    if (event.kind !== 30100 || event.pubkey !== getSession()?.pubkey || !/^[0-9a-f]{64}$/.test(event.id)) {
+        throw new Error('Open a creative from your account.');
     }
-    return {
-        event: JSON.parse(decodeURIComponent(payload)),
-        isLive: urlParams.get('isLive') === 'true',
-    };
+    const content = JSON.parse(event.content);
+    const campaign = campaignIdentity(event, content.description);
+    if (content.click_confirmation && mode !== 'see') {
+        const target = new URL(content.link);
+        target.searchParams.delete('nostrads_offer');
+        content.link = target.href;
+    }
+    return { mode, event, content, campaign, live: params.get('isLive') === 'true' };
 }
 
 function getInputs(view) {
@@ -104,22 +113,20 @@ async function getData(view, ads) {
     return data;
 }
 
-async function loadProps(view, urlParams, lifecycle) {
-    const seeArgs = urlParams.get('see');
-    const editArgs = urlParams.get('edit');
-
-    let editable = !seeArgs;
-
-    const event = JSON.parse(decodeURIComponent(seeArgs || editArgs || '{}'));
-
-    const content = JSON.parse(event.content || '{}');
+async function loadProps(view, { event, content, mode, campaign }, lifecycle) {
     const tags = event.tags || [];
-
     const mimeType = tags.find((tag) => tag[0] === 'm')?.[1];
+    const nameField = view.querySelector('#campaign-name');
+    if (campaign) {
+        nameField.value = campaign.name;
+        nameField.disabled = true;
+        view.querySelector('[for="campaign-name"] small').textContent = 'Shared by all creatives in this campaign.';
+    }
 
     const inputEls = getInputs(view);
     for (const el of inputEls) {
         const name = el.getAttribute('name');
+        if (!name || name === 'nwc' || name === 'dailyBudget' || (mode === 'add' && name === 'payload')) continue;
         const aliases =
             el
                 .getAttribute('alias')
@@ -206,50 +213,33 @@ async function loadProps(view, urlParams, lifecycle) {
                 await set(name, tag[2]);
             }
         }
-
-        const config = await getConfig();
-        if (!lifecycle.active) return editable;
-        const isTestMode = config.testmode;
-
-        const delegateInput = view.querySelector('input[name="delegate"]');
-        if (delegateInput.value === '') {
-            delegateInput.value = defaultDelegate(config) || '';
-        }
-
-        if (isTestMode) {
-            const nwcInput = view.querySelector('input[name="nwc"]');
-            const nwcInfo = view.querySelector('#nwcInfo');
-            const publicTestWallet = config.testmode_config?.nwc;
-            if (!nwcInput.value && publicTestWallet) nwcInput.value = publicTestWallet;
-            if (nwcInfo) {
-                nwcInfo.textContent = publicTestWallet && nwcInput.value === publicTestWallet
-                    ? 'Demo console · A test wallet connection is prefilled.'
-                    : 'Demo console · Use a test wallet for this campaign.';
-                nwcInfo.hidden = false;
-            }
-            nwcInput.style.display = 'block';
-        } else {
-            view.querySelector('#nwcInfo').hidden = true;
-            view.querySelector('#nwcInfo').textContent = '';
-        }
-
-        const dailyBudgetInput = view.querySelector('input[name="dailyBudget"]');
-        if (dailyBudgetInput && !dailyBudgetInput.value) {
-            let dailyBudget = 1000;
-            if (content.bid / 1000 > dailyBudget) {
-                dailyBudget = content.bid / 1000;
-            }
-            dailyBudgetInput.value = String(dailyBudget);
-        }
     }
 
+    const config = await getConfig();
+    if (!lifecycle.active) return;
+    const delegateInput = view.querySelector('input[name="delegate"]');
+    if (!delegateInput.value) delegateInput.value = defaultDelegate(config) || '';
+    if (config.testmode && mode !== 'see') {
+        const nwcInput = view.querySelector('#nwc');
+        const nwcInfo = view.querySelector('#nwcInfo');
+        nwcInput.value = config.testmode_config?.nwc || '';
+        nwcInfo.textContent = nwcInput.value
+            ? 'Demo console · A test wallet connection is prefilled.'
+            : 'Demo console · Use a test wallet for this campaign.';
+        nwcInfo.hidden = false;
+    }
+    const dailyBudgetInput = view.querySelector('input[name="dailyBudget"]');
+    if (mode === 'new') dailyBudgetInput.value = '1000';
+    else dailyBudgetInput.placeholder = mode === 'see' ? 'Private' : 'Set a daily limit';
+
+    if (mode !== 'see') return;
     const cancelBtn = view.querySelector('#cancel');
 
     cancelBtn.addEventListener('click', async (e) => {
         try {
             e.preventDefault();
             e.stopPropagation();
-            if (!confirm('Are you sure you to stop this ad and cancel the bid? This action cannot be undone.')) {
+            if (!confirm('Stop this creative? Other creatives in the campaign will keep running.')) {
                 return;
             }
             const ads = createClient(await getRelays(), await getBlossomEndpoints());
@@ -271,7 +261,7 @@ async function loadProps(view, urlParams, lifecycle) {
     deleteBtn.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (!confirm("Remove this device's saved copy? This does not delete the campaign from relays.")) {
+        if (!confirm("Remove this device's saved copy? This does not delete the creative from relays.")) {
             return;
         }
 
@@ -279,7 +269,6 @@ async function loadProps(view, urlParams, lifecycle) {
 
         location.hash = 'campaigns';
     });
-    return editable;
 }
 
 async function replaceAd(ads, originalEvent, replacementEvent, isLive) {
@@ -320,58 +309,28 @@ async function showNewForm(view, urlParams, lifecycle) {
             }
         });
 
-    let editable = await loadProps(view, urlParams, lifecycle);
+    const context = editorContext(urlParams);
+    const { mode, event: source, campaign, live } = context;
+    const editable = mode !== 'see';
+    await loadProps(view, context, lifecycle);
     if (!lifecycle.active) return;
-    let isLive = urlParams.get('isLive') === 'true';
-    let isEdit = urlParams.get('edit') !== null;
-    let isSee = urlParams.get('see') !== null;
-    const replacementContext = getReplacementContext(urlParams);
-    const isReplacing = editable && replacementContext !== null;
 
     const cloneBtn = view.querySelector('#clone');
+    const addBtn = view.querySelector('#add-creative');
     const saveBtn = view.querySelector('#submit');
-    const cancelBtn = view.querySelector('#cancel');
-    const deleteBtn = view.querySelector('#delete');
-
-    if (cloneBtn) {
-        cloneBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-
-            const next = new URLSearchParams(urlParams);
-            next.set('edit', next.get('see') || next.get('edit') || '');
-            next.delete('see');
-            location.hash = `edit?${next}`;
-        });
-        cloneBtn.style.display = !editable ? 'inline-block' : 'none';
-    }
-
-    if (saveBtn && isReplacing) {
-        saveBtn.textContent = isLive ? 'Publish replacement' : 'Republish ad';
-    }
-
-    if (saveBtn) {
-        if (!editable) {
-            saveBtn.style.display = 'none';
-            cancelBtn.style.display = 'inline-block';
-        } else {
-            saveBtn.style.display = 'inline-block';
-            cancelBtn.style.display = 'none';
-        }
-    }
-
-    if (isEdit || !isSee) {
-        deleteBtn.style.display = 'none';
-        cancelBtn.style.display = 'none';
-    } else {
-        if (isLive) {
-            cancelBtn.style.display = 'inline-block';
-            deleteBtn.style.display = 'none';
-        } else {
-            cancelBtn.style.display = 'none';
-            deleteBtn.style.display = 'inline-block';
-        }
-    }
+    const publishNext = view.querySelector('#publish-next');
+    cloneBtn.hidden = editable;
+    cloneBtn.addEventListener('click', () => openCreative(source, 'edit', live));
+    const allowAdding = (event) => {
+        addBtn.hidden = false;
+        addBtn.addEventListener('click', () => openCreative(event, 'add'));
+    };
+    if (!editable) allowAdding(source);
+    if (mode === 'edit') saveBtn.textContent = live ? 'Publish replacement' : 'Republish creative';
+    if (mode === 'add') saveBtn.textContent = 'Publish creative';
+    saveBtn.hidden = !editable;
+    view.querySelector('#cancel').hidden = editable || !live;
+    view.querySelector('#delete').hidden = editable || live;
 
     let ads;
     const getClient = async () => {
@@ -389,13 +348,21 @@ async function showNewForm(view, urlParams, lifecycle) {
     const delegates = await setupDelegates(view, lifecycle);
     if (!lifecycle.active) return;
     const clickConfirmation = setupClickConfirmation(view, lifecycle, delegates,
-        async event => (await getClient()).getConfirmationSetup(event), replacementContext?.event);
+        async event => (await getClient()).getConfirmationSetup(event), editable ? null : source);
     const walletBudget = await setupWalletBudget(view, lifecycle);
     if (!lifecycle.active) return;
 
-    saveBtn.addEventListener('click', async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+    const confirmation = view.querySelector('#click-confirmation');
+    const updatePublishNext = () => {
+        publishNext.hidden = saveBtn.hidden || mode === 'edit' || confirmation.checked;
+    };
+    confirmation.addEventListener('change', updatePublishNext);
+    updatePublishNext();
+    saveBtn.addEventListener('click', () => publish(false));
+    publishNext.addEventListener('click', () => publish(true));
+
+    async function publish(addAnother) {
+        if (!editable || saveBtn.hidden || saveBtn.disabled || !lifecycle.active) return;
         try {
             if (!adForm.reportValidity()) return;
             if (!getSession()) {
@@ -403,11 +370,15 @@ async function showNewForm(view, urlParams, lifecycle) {
                 throw new Error('Log in to sign and publish this campaign.');
             }
             saveBtn.disabled = true;
+            publishNext.disabled = true;
             await walletBudget.beforePublish();
             if (!lifecycle.active) return;
             const client = await getClient();
             const data = await getData(view, client);
             if (!lifecycle.active || !adForm.reportValidity()) return;
+            data.campaignId = campaign?.id ?? newCampaignId();
+            data.campaignName = campaign?.name ??
+                campaignName(view.querySelector('#campaign-name').value.trim() || data.description);
             walletBudget.validatePublishData(data);
             const confirmationSecret = clickConfirmation.beforePublish();
             data.confirmationSecret = confirmationSecret;
@@ -419,16 +390,23 @@ async function showNewForm(view, urlParams, lifecycle) {
             if (!lifecycle.active) return;
             const event = await client.publish(data);
             if (!lifecycle.active) return;
-            if (isReplacing) {
-                await replaceAd(client, replacementContext.event, event, replacementContext.isLive);
+            if (mode === 'edit') {
+                await replaceAd(client, source, event, live);
             } else {
                 await saveAd(event);
             }
 
+            if (!lifecycle.active) return;
             client.close();
+            saveBtn.hidden = true;
+            publishNext.hidden = true;
             if (clickConfirmation.published(event)) {
-                saveBtn.hidden = true;
+                allowAdding(event);
+                view.querySelector('#campaign-name').value = data.campaignName;
+                view.querySelector('#campaign-name').disabled = true;
                 for (const input of adForm.querySelectorAll('input[name], select[name], textarea[name]')) input.disabled = true;
+            } else if (addAnother) {
+                openCreative(event, 'add');
             } else location.hash = 'campaigns';
         } catch (err) {
             console.error('Error publishing bid:', err);
@@ -436,8 +414,9 @@ async function showNewForm(view, urlParams, lifecycle) {
             return;
         } finally {
             saveBtn.disabled = false;
+            publishNext.disabled = false;
         }
-    });
+    }
 
     if (!lifecycle.active) return;
 
@@ -546,8 +525,10 @@ async function showNewForm(view, urlParams, lifecycle) {
         if (previewImageUrl) URL.revokeObjectURL(previewImageUrl);
         previewImageUrl = data.payload?.startsWith('blob:') ? data.payload : null;
         const summary = view.querySelector('#publish-summary');
-        if (summary)
-            summary.textContent = `Bid ${(data.bid || 0) / 1000} sats per click · Daily budget ${(data.dailyBudget || 0) / 1000} sats`;
+        if (summary) {
+            const budget = editable && data.dailyBudget ? ` · Daily budget ${data.dailyBudget / 1000} sats` : '';
+            summary.textContent = `Bid ${(data.bid || 0) / 1000} sats per click${budget}`;
+        }
         if (data.payload) {
             previewDisposers = Renderer.render(
                 previewEl,
@@ -595,6 +576,12 @@ async function showNewForm(view, urlParams, lifecycle) {
 
 export function mountEditor(view, params = new URLSearchParams()) {
     const lifecycle = { active: true, cleanup: [] };
+    const form = view.querySelector('#adForm');
+    const loading = document.createElement('p');
+    loading.setAttribute('role', 'status');
+    loading.textContent = 'Loading campaign editor…';
+    form.hidden = true;
+    view.prepend(loading);
     lifecycle.cleanup.push(arrangeEditor(view));
     showNewForm(view, params, lifecycle)
         .then(() => {
@@ -602,6 +589,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 lifecycle.cleanup.splice(0).forEach((dispose) => dispose());
                 return;
             }
+            loading.remove();
+            form.hidden = false;
             for (const button of view.querySelectorAll('[id="back"]')) {
                 button.type = 'button';
                 button.addEventListener('click', () => {
@@ -610,8 +599,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             }
         })
         .catch(() => {
-            if (lifecycle.active)
-                showError(view, new Error('Could not open this campaign. Refresh the page and try again.'));
+            if (lifecycle.active) loading.textContent = 'Could not open this campaign. Refresh the page and try again.';
         });
     return () => {
         lifecycle.active = false;
@@ -676,7 +664,9 @@ function arrangeEditor(view) {
     previewButton.textContent = 'Preview ad';
     previewButton.addEventListener('click', () => previewDialog.showModal());
     buttons.append(previewButton);
-    for (const id of ['submit', 'clone', 'cancel', 'delete']) buttons.append(view.querySelector(`#${id}`));
+    for (const id of ['publish-next', 'submit', 'add-creative', 'clone', 'cancel', 'delete']) {
+        buttons.append(view.querySelector(`#${id}`));
+    }
     actions.append(summary, buttons);
     const error = view.querySelector('#error');
     grid.append(fields);

@@ -49,7 +49,7 @@ export async function setupWalletBudget(view, lifecycle) {
         const budgetPolicy = JSON.stringify([budget.status, budget.totalMsats, budget.usedMsats, budget.period, budget.renewsAt]);
         if (budgetPolicy !== confirmationBudget) { confirm.checked = false; confirmationBudget = budgetPolicy; }
         const summary = target
-            ? `Campaign budget: ${sats(target.dailyMsats)} sats × ${target.days} day${target.days === 1 ? '' : 's'} = ${sats(target.totalMsats)} sats.`
+            ? `Creative budget: ${sats(target.dailyMsats)} sats × ${target.days} day${target.days === 1 ? '' : 's'} = ${sats(target.totalMsats)} sats.`
             : 'Choose a daily budget and a future end date to compare the wallet limit.';
         if (budget.status !== 'limited') {
             state = 'unverified';
@@ -69,19 +69,19 @@ export async function setupWalletBudget(view, lifecycle) {
             state = 'unverified';
             status.textContent = summary;
             warning.hidden = false;
-            detail.textContent = `The wallet’s ${budget.period} limit renews before the campaign ends. Check that its limit covers the full campaign; it cannot be compared with a single total allowance.`;
+            detail.textContent = `The wallet’s ${budget.period} limit renews before this creative ends. Check the allowance for each period in your wallet.`;
             return;
         }
         if (remaining > target.totalMsats) {
             state = 'unverified';
             warning.hidden = false;
             status.textContent = summary;
-            detail.textContent = `The wallet allows ${sats(remaining)} sats, more than the campaign budget. Reduce the wallet limit to restrict your exposure.`;
+            detail.textContent = `The wallet allows ${sats(remaining)} sats, more than this creative’s budget. Reduce the wallet limit to restrict your exposure.`;
             return;
         }
         state = 'matched';
         status.dataset.state = 'success';
-        status.textContent = `${summary} Wallet spending allowance is within the campaign budget.`;
+        status.textContent = `${summary} Wallet spending allowance is within this creative’s budget.`;
     }
     function validConnection(connection) {
         try {

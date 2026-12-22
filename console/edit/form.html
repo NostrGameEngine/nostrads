@@ -2,6 +2,10 @@
     <section>
         <h2>Ad details</h2>
         <div>
+            <label for="campaign-name"><span>Campaign name</span>
+                <small>Public on Nostr. Leave blank to use the ad description.</small>
+            </label>
+            <input id="campaign-name" type="text" maxlength="80" placeholder="Campaign name (optional)" />
             <label for="description"
                 ><span>Ad description</span
                 ><small>Briefly describe what you're advertising. Some placements show this text.</small></label
@@ -123,14 +127,14 @@
         <h2>Budget &amp; payments</h2>
         <div>
             <label for="dailyBudget"
-                ><span>Daily budget (sats)</span
-                ><small>The most you want to spend on ad payouts each day.</small></label
+                ><span>Daily budget for this creative (sats)</span
+                ><small>Each creative spends independently. The daily limits add up across the campaign.</small></label
             >
             <input type="number" required cnvTo="sats" name="dailyBudget" min="0.001" step="0.001" placeholder="1000" />
             <label for="nwc"
                 ><span>Lightning wallet connection</span
                 ><small
-                    >Paste a Nostr Wallet Connect link from your wallet, with a spending limit for this campaign.</small
+                    >Use a Nostr Wallet Connect link with a spending limit for this creative.</small
                 ></label
             >
             <p id="nwcInfo" class="wallet-mode-note" hidden></p>
@@ -203,8 +207,10 @@
     <div id="previewContainer"><div id="preview" class="nostr-ddspace"></div></div>
     <div id="error"></div>
     <div id="publish-summary" role="status"></div>
-    <button type="button" id="submit">Publish campaign</button>
-    <button type="button" id="clone">Edit campaign</button>
-    <button type="button" id="cancel">Stop campaign</button>
-    <button type="button" id="delete">Remove saved copy</button>
+    <button type="button" id="publish-next" class="secondary" hidden>Publish &amp; add creative</button>
+    <button type="button" id="submit" hidden>Publish campaign</button>
+    <button type="button" id="add-creative" hidden>＋ Add creative</button>
+    <button type="button" class="secondary" id="clone" hidden>Edit creative</button>
+    <button type="button" id="cancel" hidden>Stop creative</button>
+    <button type="button" id="delete" hidden>Remove saved copy</button>
 </form>

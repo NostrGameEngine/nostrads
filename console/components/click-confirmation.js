@@ -8,12 +8,12 @@ export function confirmationEndpoint(profile) {
 }
 
 function websiteConfirmationPath(bidId) {
-    if (!/^[0-9a-f]{64}$/.test(bidId)) throw new Error('Invalid campaign ID');
+    if (!/^[0-9a-f]{64}$/.test(bidId)) throw new Error('Invalid bid ID');
     return '/nostrads/confirm/' + bidId;
 }
 
 export function browserConfirmationSnippet(bidId = null) {
-    const path = bidId === null ? '/nostrads/confirm/CAMPAIGN_ID' : websiteConfirmationPath(bidId);
+    const path = bidId === null ? '/nostrads/confirm/BID_ID' : websiteConfirmationPath(bidId);
     return `<script>
 (() => {
     const offers = new URLSearchParams(location.search).getAll('nostrads_offer');
@@ -229,7 +229,7 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
         browserCopy.disabled = !live;
         browserNote.textContent = live
             ? 'Paste this script on your landing page and install the matching endpoint below.'
-            : 'Publish the campaign to fill in its ID and copy the script.';
+            : 'Publish this creative to get its own script and server setup.';
         serverSetup.hidden = !live;
         const ready = Boolean(secret && endpoint && live);
         code.textContent = ready
@@ -274,7 +274,7 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
     view.querySelector('#load-confirmation-setup').addEventListener('click', async () => {
         const target = published;
         try {
-            if (!published) throw new Error('Publish the campaign first.');
+            if (!published) throw new Error('Publish the creative first.');
             if (!secret) {
                 const result = await loadSetup(target);
                 if (!lifecycle.active || published?.id !== target?.id) return;
@@ -329,7 +329,7 @@ export function setupClickConfirmation(view, lifecycle, delegates, loadSetup, ex
             details.hidden = false;
             details.open = true;
             renderCode();
-            setupStatus.textContent = 'Campaign published. Complete the website setup below to enable payments.';
+            setupStatus.textContent = 'Creative published. Complete its website setup below to enable payments.';
             details.scrollIntoView({behavior: 'smooth', block: 'start'});
             return true;
         }
