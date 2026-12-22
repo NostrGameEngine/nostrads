@@ -88,7 +88,7 @@ async function getData(view, ads) {
                 .filter((s) => s.length > 0);
         } else if (cnvTo === 'sats') {
             const raw = parseFloat(data[inputEl.name]) * 1000; // Convert to millisatoshis
-            const value = inputEl.name === 'maxRoutingFeeMsats' ? Math.round(raw) : raw;
+            const value = ['maxRoutingFeeMsats', 'dailyBudget'].includes(inputEl.name) ? Math.round(raw) : raw;
             data[inputEl.name] = value;
         }
 
@@ -409,6 +409,7 @@ async function showNewForm(view, urlParams, lifecycle) {
             const confirmationSecret = clickConfirmation.beforePublish();
             const client = await getClient();
             const data = await getData(view, client);
+            walletBudget.validatePublishData(data);
             data.confirmationSecret = confirmationSecret;
             if (confirmationSecret) {
                 const target = new URL(data.link);
