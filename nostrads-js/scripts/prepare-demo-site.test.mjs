@@ -12,6 +12,10 @@ async function fixture(run) {
     const root = await mkdtemp(join(tmpdir(), 'nostrads-site-'));
     try {
         await mkdir(join(root, 'console/edit'), {recursive: true});
+        await mkdir(join(root, 'imgs'));
+        for (const asset of ['imgs/mark.png', 'imgs/game-placement.webp', 'theme.css', 'nostr-ads.css', 'embed.html', 'landing.js']) {
+            await writeFile(join(root, asset), 'fixture');
+        }
         await writeFile(join(root, 'console/config.json'), JSON.stringify({
             testmode: false, default_relays: ['wss://current.example'],
             testmode_config: {default_relays: ['wss://demo.example']}
@@ -33,6 +37,21 @@ test('demo deployment uses the tested website settings and retains only the exis
         assert.deepEqual(config, {testmode: true, default_relays: ['wss://current.example'],
             testmode_config: {default_relays: ['wss://demo.example'], nwc: publicFakeWallet}});
         assert.deepEqual(JSON.parse(await readFile(join(root, 'deployment.json'))), {sourceCommit: commit, mode: 'demo'});
+    });
+});
+
+test('the demo serves the console assets and redirects its home to the main site', async () => {
+    await fixture(async root => {
+        await prepareDemoSite(root, {}, commit);
+        assert.equal(await readFile(join(root, '_redirects'), 'utf8'),
+            '/ https://nostr-ads.ngengine.org/ 302\n/index.html https://nostr-ads.ngengine.org/ 302\n');
+        for (const removed of ['index.html', 'embed.html', 'landing.js', 'imgs/game-placement.webp']) {
+            await assert.rejects(readFile(join(root, removed)), {code: 'ENOENT'});
+        }
+        for (const kept of ['console/index.html', 'theme.css', 'nostr-ads.css', 'imgs/mark.png']) {
+            assert((await readFile(join(root, kept))).length > 0);
+        }
+        assert.match(await readFile(join(root, '404.html'), 'utf8'), /href="\/console\/"/);
     });
 });
 
