@@ -109,6 +109,13 @@ public abstract class AbstractAdService implements Closeable {
     private static final int MAX_ACTIVE_NEGOTIATIONS_PER_BID = 8;
     private static final int MAX_ACTIVE_NEGOTIATIONS_PER_COUNTERPARTY = 2;
 
+    protected static final class NegotiationCapacityException extends IllegalStateException {
+
+        private NegotiationCapacityException(String message) {
+            super(message);
+        }
+    }
+
     /**
      * Constructor for AbstractAdService.
      * @param pool the NostrPool to use for network operations
@@ -483,21 +490,21 @@ public abstract class AbstractAdService implements Closeable {
      */
     protected synchronized void registerNegotiation(NegotiationHandler negotiation, @Nonnull NostrPublicKey counterparty) {
         if (activeNegotiations.size() >= MAX_ACTIVE_NEGOTIATIONS) {
-            throw new IllegalStateException("Active negotiation capacity reached");
+            throw new NegotiationCapacityException("Active negotiation capacity reached");
         }
         long forBid = activeNegotiations
             .stream()
             .filter(active -> active.getBidEvent().getId().equals(negotiation.getBidEvent().getId()))
             .count();
         if (forBid >= MAX_ACTIVE_NEGOTIATIONS_PER_BID) {
-            throw new IllegalStateException("Active negotiation capacity reached for bid");
+            throw new NegotiationCapacityException("Active negotiation capacity reached for bid");
         }
         long forCounterparty = activeNegotiations
             .stream()
             .filter(active -> counterparty.equals(activeCounterparties.get(active)))
             .count();
         if (forCounterparty >= MAX_ACTIVE_NEGOTIATIONS_PER_COUNTERPARTY) {
-            throw new IllegalStateException("Active negotiation capacity reached for counterparty");
+            throw new NegotiationCapacityException("Active negotiation capacity reached for counterparty");
         }
         if (!(this instanceof DelegateService) && !trackCancellationTargets(negotiation.getBidEvent())) {
             throw new IllegalStateException("Cancellation-target tracking capacity reached");

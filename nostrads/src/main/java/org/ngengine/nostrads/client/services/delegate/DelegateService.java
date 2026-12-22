@@ -187,7 +187,10 @@ public class DelegateService extends AbstractAdService {
             Map<String, SignedNostrEvent> latest = new HashMap<>();
             List<NostrFilter> filters = new ArrayList<>();
             String delegateKey = getSigner().getPublicKey().await().asHex();
-            for (Map<String, Object> entry : clickConfirmations.recoverable()) {
+            List<Map<String, Object>> pending = clickConfirmations.recoverable();
+            // Older journals can contain offers recorded before they passed the capacity checks.
+            pending.sort(Comparator.comparing(entry -> !(entry.get("request") instanceof Map<?, ?>)));
+            for (Map<String, Object> entry : pending) {
                 String bidId = NGEUtils.safeString(entry.get("bid"));
                 BoundBid bound = negotiationListeners.get(bidId);
                 if (bound == null || !isActiveBid(bound)) continue;
@@ -224,9 +227,15 @@ public class DelegateService extends AbstractAdService {
                 negotiation.setDeadline(Instant.ofEpochSecond(NGEUtils.safeLong(entry.get("expires"))));
                 negotiation.open(offer);
                 negotiation.markAccepted();
-                negotiation.addListener(bound.listener());
                 configurePaymentGate(negotiation, offer);
-                registerNegotiation(negotiation, offer.getPubkey());
+                try {
+                    registerNegotiation(negotiation, offer.getPubkey());
+                } catch (NegotiationCapacityException full) {
+                    logger.warning("Skipping excess pending offer during recovery: " + offer.getId());
+                    negotiation.close();
+                    continue;
+                }
+                negotiation.addListener(bound.listener());
                 restored.put(offer.getId(), negotiation);
                 filters.add(
                     new NostrFilter()
@@ -686,6 +695,8 @@ public class DelegateService extends AbstractAdService {
                                                 }
 
                                                 logger.info("Accepting offer: " + offer.getId());
+                                                // Reserve capacity before persisting an accepted offer.
+                                                registerNegotiation(neg, offer.getPubkey());
                                                 return clickConfirmations
                                                     .accept(
                                                         bidId,
@@ -695,13 +706,13 @@ public class DelegateService extends AbstractAdService {
                                                         lnurl.toBech32()
                                                     )
                                                     .compose(recorded -> {
-                                                        if (!recorded || !isActiveBid(b)) {
-                                                            neg.close();
+                                                        if (!recorded || !isActiveBid(b) || neg.isClosed()) {
+                                                            unregisterNegotiation(neg);
+                                                            if (recorded) clickConfirmations.finish(offer.getId(), "closed");
                                                             return AsyncTask.completed(null);
                                                         }
                                                         // A fast reply may arrive before the publish acknowledgement.
                                                         configurePaymentGate(neg, offer);
-                                                        registerNegotiation(neg, offer.getPubkey());
                                                         return neg
                                                             .acceptOffer(offer)
                                                             .then(ignored -> {
