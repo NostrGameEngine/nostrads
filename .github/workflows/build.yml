@@ -53,6 +53,14 @@ jobs:
         with:
           name: build-artifacts
           path: dist
+      - name: Upload the tested website
+        if: >-
+          github.event_name == 'release' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_DEPLOY_NOSTRADS_ON_PUSH != 'false')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: tested-website
+          path: nostrads-js/src
 
   sync_demo:
     needs: build
@@ -117,29 +125,19 @@ jobs:
             ./gradlew --no-daemon publishAllPublicationsToDistFolder publishToSonatype ${{ secrets.NGE_MAVEN_PUBLISH_TOKEN != '' && 'publishAllPublicationsToNgeRegistryRepository' || '' }}
           fi
 
-  publish_pages:
+  package_website:
     needs: [build, sync_demo]
     if: >-
       github.event_name == 'release' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_DEPLOY_NOSTRADS_ON_PUSH != 'false')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - uses: gradle/actions/wrapper-validation@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
-      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+      - name: Download the tested website
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
-          java-version: '21'
-          distribution: temurin
-          cache: gradle
-      - name: Build JavaScript client
-        run: ./gradlew --no-daemon :nostrads-js:packJsClient
+          name: tested-website
+          path: nostrads-js/src
       - name: Configure the public demo advertiser
         env:
           NOSTRADS_DEMO_PUBLIC_KEY: ${{ needs.sync_demo.outputs.advertiser }}
@@ -159,15 +157,39 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist/deploy
+
+  publish_pages:
+    needs: package_website
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.retry_deployment.outputs.page_url || steps.final_deployment.outputs.page_url }}
+    steps:
       - name: Deploy GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+      - name: Allow time for the artifact to become available
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 10
+      - name: Retry GitHub Pages deployment
+        id: retry_deployment
+        if: steps.deployment.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+      - name: Wait for artifact propagation before the final attempt
+        if: steps.retry_deployment.outcome == 'failure'
+        run: sleep 45
+      - name: Retry GitHub Pages deployment once more
+        id: final_deployment
+        if: steps.retry_deployment.outcome == 'failure'
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
 
   publish_demo_website:
-    needs: publish_pages
-    if: >-
-      github.event_name == 'release' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.NGE_DEPLOY_NOSTRADS_ON_PUSH != 'false')
+    needs: package_website
     runs-on: ubuntu-latest
     permissions:
       contents: write
