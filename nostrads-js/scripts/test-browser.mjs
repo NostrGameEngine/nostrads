@@ -61,6 +61,7 @@ try {
             await page.locator('#trusted-click').click();
             await page.locator('#trusted-click').press('Enter');
             assert.equal(await page.evaluate(() => window.trustedConfirmations), 1, 'real activations were not confirmed exactly once');
+            assert.equal(await page.evaluate(() => window.trustedOpened), 'https://example.com/?existing=1&nostrads_offer='+'a'.repeat(64)+'#section');
         }
     } else {
         const {testSite} = await import('./test-site.mjs');
@@ -68,4 +69,3 @@ try {
     }
     console.log(`Browser ${test} test passed.`);
 } finally { await runtime.close(); }
-            assert.equal(await page.evaluate(() => window.trustedOpened), 'https://example.com/?existing=1&nostrads_offer='+'a'.repeat(64)+'#section');

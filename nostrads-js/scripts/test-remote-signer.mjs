@@ -168,6 +168,7 @@ try {
                 delegate,
                 nwc: 'test-wallet-must-remain-encrypted',
                 dailyBudget: 10000,
+                maxRoutingFeeMsats: 10000,
                 bid: 1000,
                 holdTime: 60,
                 expire_at: Date.now() + 300000,
