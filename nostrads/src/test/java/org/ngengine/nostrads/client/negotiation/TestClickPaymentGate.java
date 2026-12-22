@@ -58,9 +58,8 @@ public class TestClickPaymentGate {
 
     @Test(timeout = 10000)
     public void invoiceAcquisitionWaitsForConfirmationAndStartsOnlyOnce() throws Exception {
-        try (Fixture fixture = new Fixture()) {
-            ClickConfirmationStore store = new ClickConfirmationStore(null);
-            store.accept(fixture.bid.getId(), fixture.offer, Instant.now().plusSeconds(60), true);
+        try (Fixture fixture = new Fixture(); ClickConfirmationStore store = new ClickConfirmationStore(null)) {
+            assertTrue(store.accept(fixture.bid.getId(), fixture.offer, Instant.now().plusSeconds(60), true).await());
             fixture.handler.setPaymentGate(request -> store.awaitPayment(fixture.bid.getId(), fixture.offer.getId(), request));
             fixture.handler.receive(fixture.request);
             assertFalse(fixture.handler.started.await(50, TimeUnit.MILLISECONDS));
@@ -74,9 +73,8 @@ public class TestClickPaymentGate {
 
     @Test(timeout = 10000)
     public void closingWhileWaitingCannotStartAnInvoiceLater() throws Exception {
-        try (Fixture fixture = new Fixture()) {
-            ClickConfirmationStore store = new ClickConfirmationStore(null);
-            store.accept(fixture.bid.getId(), fixture.offer, Instant.now().plusSeconds(60), true);
+        try (Fixture fixture = new Fixture(); ClickConfirmationStore store = new ClickConfirmationStore(null)) {
+            assertTrue(store.accept(fixture.bid.getId(), fixture.offer, Instant.now().plusSeconds(60), true).await());
             fixture.handler.setPaymentGate(request -> store.awaitPayment(fixture.bid.getId(), fixture.offer.getId(), request));
             fixture.handler.receive(fixture.request);
             fixture.handler.close();
