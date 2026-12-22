@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 import {spawnSync} from 'node:child_process';
 import {mkdir, writeFile} from 'node:fs/promises';
 import vm from 'node:vm';
-import {confirmationEndpoint, confirmationSnippet} from '../src/console/components/click-confirmation.js';
+import {browserConfirmationSnippet, confirmationEndpoint, confirmationSnippet} from '../src/console/components/click-confirmation.js';
 
 const endpoint = 'https://delegate.example/v1/confirm';
 const bid = 'a'.repeat(64), offer = 'b'.repeat(64), secret = '01'.repeat(32);
@@ -14,6 +14,61 @@ for (const url of ['http://delegate.example/v1/confirm', endpoint + '?secret=bad
     assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {version: 1, url}}), null);
 }
 assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {version: 2, url: endpoint}}), null);
+const landing = 'https://advertiser.example/landing';
+const script = browserConfirmationSnippet(bid);
+assert(script.startsWith('<script>') && script.endsWith('</script>'));
+assert(!script.includes(secret) && !script.includes(endpoint), 'browser snippet includes server-only data');
+assert.throws(() => browserConfirmationSnippet('<script>'), /Invalid campaign ID/);
+const scriptRequests = [];
+for (const query of ['?nostrads_offer=' + offer, '?nostrads_offer=invalid', '', '?nostrads_offer=' + offer + '&nostrads_offer=' + offer]) {
+    vm.runInNewContext(script.slice('<script>'.length, -'</script>'.length), {
+        URL, URLSearchParams, location: new URL(landing + query),
+        async fetch(url, options) { scriptRequests.push({url, options}); }
+    });
+}
+assert.equal(scriptRequests.length, 1, 'script sent an invalid or ambiguous offer ID');
+const browserRequest = scriptRequests[0];
+assert.equal(browserRequest.url.href, 'https://advertiser.example/nostrads/confirm/' + bid);
+assert.equal(browserRequest.options.method, 'POST');
+assert.equal(browserRequest.options.mode, 'same-origin');
+assert.equal(browserRequest.options.redirect, 'error');
+assert.deepEqual(JSON.parse(browserRequest.options.body), {offer_id: offer});
+
+const signedRequests = [];
+let routeHandler;
+const nodeEndpoint = confirmationSnippet('node', endpoint, bid, landing, 'browser');
+vm.runInNewContext(nodeEndpoint, {
+    app: {post(path, parser, handler) {
+        assert.equal(path, browserRequest.url.pathname);
+        routeHandler = handler;
+    }},
+    require(name) {
+        if (name === 'express') return {json({limit}) {assert.equal(limit, 256); return () => {}; }};
+        return createRequire(import.meta.url)(name);
+    }, process: {env: {NOSTRADS_CONFIRMATION_SECRET: secret}},
+    Buffer, Date, AbortSignal, setTimeout, console,
+    async fetch(url, options) {signedRequests.push({url, options}); return {ok: true, status: 200};}
+});
+const send = (origin, body, type = 'application/json') => routeHandler({
+    get: name => name === 'Origin' ? origin : null,
+    is: expected => type === expected,
+    body
+}, {sendStatus: code => code});
+assert.equal(await send('https://unrelated.example', {offer_id: offer}), 403);
+assert.equal(await send(browserRequest.url.origin, {offer_id: offer}, 'text/plain'), 415);
+assert.equal(await send(browserRequest.url.origin, {offer_id: 'invalid'}), 400);
+assert.deepEqual(signedRequests, []);
+assert.equal(await send(browserRequest.url.origin, JSON.parse(browserRequest.options.body)), 204);
+assert.equal(signedRequests.length, 1);
+const forwarded = signedRequests[0];
+const confirmation = JSON.parse(forwarded.options.body);
+assert.equal(forwarded.url, endpoint);
+assert.equal(confirmation.bid_id, bid);
+assert.equal(confirmation.offer_id, offer);
+assert.equal(forwarded.options.headers['X-NostrAds-Signature'], createHmac('sha256', Buffer.from(secret, 'hex'))
+    .update(`nostrads-click-v1\n${bid}\n${offer}\n${confirmation.timestamp}`).digest('hex'));
+assert(!JSON.stringify(signedRequests).includes(secret));
+
 const requests = [];
 let middleware;
 const node = confirmationSnippet('node', endpoint, bid, 'https://advertiser.example/landing?existing=1#section');
@@ -47,10 +102,12 @@ for (const input of [undefined, 'invalid', [offer]]) {
 }
 assert.equal(requests.length, 1, 'malformed offer ID triggered a confirmation');
 const python = confirmationSnippet('python', endpoint, bid, 'https://advertiser.example/landing');
+const pythonEndpoint = confirmationSnippet('python', endpoint, bid, landing, 'browser');
 const checked = spawnSync('python3', ['-c', 'import ast,sys; ast.parse(sys.stdin.read())'], {input: python, encoding: 'utf8'});
 assert.equal(checked.status, 0, checked.stderr);
 const exercised = spawnSync('python3', ['-c', `
 import hashlib, hmac, json, os, sys, types
+from io import BytesIO
 data = json.load(sys.stdin)
 calls = []
 requests = types.ModuleType('requests')
@@ -66,11 +123,14 @@ sys.modules['flask'] = flask
 class App:
     def after_request(self, callback):
         return callback
+    def post(self, path):
+        assert path == '/nostrads/confirm/' + data['bid']
+        return lambda callback: callback
 os.environ['NOSTRADS_CONFIRMATION_SECRET'] = data['secret']
 namespace = {'app': App()}
 exec(data['source'], namespace)
 response = types.SimpleNamespace(status_code=200)
-assert namespace['confirm_nostrads_click'](response) is response
+assert namespace['nostrads_landing_response'](response) is response
 assert len(calls) == 1
 url, options = calls[0]
 body = options['json']
@@ -80,17 +140,35 @@ expected = hmac.new(bytes.fromhex(data['secret']), message.encode(), hashlib.sha
 assert options['headers']['X-NostrAds-Signature'] == expected
 assert options['allow_redirects'] is False
 flask.request.method = 'POST'
-namespace['confirm_nostrads_click'](response)
+namespace['nostrads_landing_response'](response)
 assert len(calls) == 1
-`], {input: JSON.stringify({source: python, endpoint, bid, offer, secret}), encoding: 'utf8'});
+calls.clear()
+exec(data['browser_source'], namespace)
+flask.request.headers = {'Origin': 'https://unrelated.example'}
+flask.request.is_json = True
+flask.request.stream = BytesIO(json.dumps({'offer_id': data['offer']}).encode())
+assert namespace['nostrads_click_endpoint']() == ('', 403)
+flask.request.headers['Origin'] = 'https://advertiser.example'
+assert namespace['nostrads_click_endpoint']() == ('', 204)
+assert len(calls) == 1 and calls[0][0] == data['endpoint']
+body = calls[0][1]['json']
+assert body['bid_id'] == data['bid'] and body['offer_id'] == data['offer']
+message = 'nostrads-click-v1\\n' + body['bid_id'] + '\\n' + body['offer_id'] + '\\n' + str(body['timestamp'])
+assert calls[0][1]['headers']['X-NostrAds-Signature'] == hmac.new(bytes.fromhex(data['secret']), message.encode(), hashlib.sha256).hexdigest()
+`], {input: JSON.stringify({source: python, browser_source: pythonEndpoint, endpoint, bid, offer, secret}), encoding: 'utf8'});
 assert.equal(exercised.status, 0, exercised.stderr);
 const php = confirmationSnippet('php', endpoint, bid, 'https://advertiser.example/landing');
+const phpEndpoint = confirmationSnippet('php', endpoint, bid, landing, 'browser');
 assert(php.includes("hex2bin($secret)"));
 for (const snippet of [node, python, php]) {
     assert(!snippet.includes(secret), 'generated code embeds a credential');
     assert(snippet.includes('NOSTRADS_CONFIRMATION_SECRET'));
     assert(snippet.includes('nostrads_offer'));
     assert(snippet.includes(bid));
+}
+for (const snippet of [nodeEndpoint, pythonEndpoint, phpEndpoint]) {
+    assert(!snippet.includes(secret) && snippet.includes('NOSTRADS_CONFIRMATION_SECRET'));
+    assert(snippet.includes(browserRequest.url.pathname));
 }
 await mkdir(new URL('../build/qa/click-confirmation/', import.meta.url), {recursive: true});
 await writeFile(new URL('../build/qa/click-confirmation/php-snippet-test.php', import.meta.url), `<?php
@@ -115,4 +193,4 @@ if($url!=='${endpoint}' || $body['bid_id']!=='${bid}' || $body['offer_id']!=='${
     $options[CURLOPT_HTTPHEADER][1]!=='X-NostrAds-Signature: '.$expected) throw new \\RuntimeException('Invalid confirmation');
 echo "PHP confirmation snippet runtime passed\\n";
 `);
-console.log('Click confirmation snippets passed: capability checks, Node/Python requests and HMAC, malformed input, secret isolation.');
+console.log('Click confirmation snippets passed: HTML submission, Node/Python signing, malformed input and secret isolation.');

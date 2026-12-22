@@ -175,15 +175,27 @@
             </div>
             <details id="confirmation-setup" hidden>
                 <summary>Website setup code</summary>
-                <p>Install this on your website’s server. Keep the secret in the server environment, away from public JavaScript.</p>
-                <label for="confirmation-secret">NOSTRADS_CONFIRMATION_SECRET</label>
-                <input id="confirmation-secret" type="password" readonly autocomplete="off">
-                <button type="button" id="copy-confirmation-secret">Copy secret</button>
-                <label for="confirmation-language">Server language</label>
-                <select id="confirmation-language"><option value="node">Node.js / Express</option><option value="php">PHP</option><option value="python">Python / Flask</option></select>
-                <button type="button" id="load-confirmation-setup">Show setup code</button>
-                <pre><code id="confirmation-code"></code></pre>
-                <button type="button" id="copy-confirmation-code" hidden>Copy code</button>
+                <label for="confirmation-integration">Integration</label>
+                <select id="confirmation-integration">
+                    <option value="browser">HTML script and server endpoint</option>
+                    <option value="server">Server only</option>
+                </select>
+                <div id="confirmation-browser">
+                    <p id="confirmation-browser-note"></p>
+                    <pre><code id="confirmation-browser-code"></code></pre>
+                    <button type="button" id="copy-confirmation-browser" class="secondary">Copy HTML script</button>
+                </div>
+                <div id="confirmation-server" hidden>
+                    <p>Set the secret in your website’s server environment so the server can sign confirmations.</p>
+                    <button type="button" id="load-confirmation-setup" class="secondary">Show server setup and secret</button>
+                    <label for="confirmation-secret">NOSTRADS_CONFIRMATION_SECRET</label>
+                    <input id="confirmation-secret" type="password" readonly autocomplete="off">
+                    <button type="button" id="copy-confirmation-secret" class="secondary">Copy secret</button>
+                    <label for="confirmation-language">Server language</label>
+                    <select id="confirmation-language"><option value="node">Node.js / Express</option><option value="php">PHP</option><option value="python">Python / Flask</option></select>
+                    <pre><code id="confirmation-code"></code></pre>
+                    <button type="button" id="copy-confirmation-code" class="secondary" hidden>Copy server code</button>
+                </div>
                 <p id="confirmation-setup-status" role="status"></p>
             </details>
         </div>

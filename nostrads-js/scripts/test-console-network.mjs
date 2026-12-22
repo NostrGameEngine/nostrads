@@ -265,6 +265,9 @@ try {
     assert(checkbox.width >= 16 && label.x - checkbox.x - checkbox.width <= 14, 'confirmation label is detached from its checkbox');
     assert.match(await page.locator('#click-confirmation-status').textContent(),/Server setup is required/);
     await page.locator('#click-confirmation').check();
+    await page.locator('#confirmation-setup[open]').waitFor();
+    assert.match(await page.locator('#confirmation-browser-code').textContent(), /<script>[\s\S]*CAMPAIGN_ID/);
+    assert(await page.locator('#copy-confirmation-browser').isDisabled());
     await page.locator('[name="delegate"]').fill(hex(key(6)));
     assert(await page.locator('#click-confirmation').isChecked(),'changing delegate silently disabled confirmation');
     await page.locator('#click-confirmation').uncheck();
@@ -282,7 +285,7 @@ try {
     await page.locator('[name="callToAction"]').fill('Open');
     await page.locator('[name="context"]').fill('Website confirmation test');
     await page.locator('#submit').click();
-    await page.locator('#confirmation-setup[open]').waitFor();
+    await page.locator('#copy-confirmation-browser:enabled').waitFor();
     assert.equal(campaigns.length,1);
     const campaign=campaigns[0];
     assert(verifyEvent(campaign));
@@ -293,6 +296,19 @@ try {
     assert.equal(content.link,'https://advertiser.example/landing?existing=1&nostrads_offer=$OFFER_ID#section');
     const secret=await page.locator('#confirmation-secret').inputValue();
     assert.match(secret,/^[0-9a-f]{64}$/);
+    const browserSnippet = await page.locator('#confirmation-browser-code').textContent();
+    assert(browserSnippet.startsWith('<script>') && browserSnippet.endsWith('</script>'));
+    assert(browserSnippet.includes('/nostrads/confirm/' + campaign.id));
+    assert(!browserSnippet.includes(secret) && !browserSnippet.includes('CAMPAIGN_ID'));
+    assert(await page.locator('#copy-confirmation-browser').isEnabled());
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true, value: {async writeText(text) { window.copiedConfirmationScript = text; }}
+        });
+    });
+    await page.locator('#copy-confirmation-browser').click();
+    assert.equal(await page.evaluate(() => window.copiedConfirmationScript),browserSnippet);
+    assert((await page.locator('#confirmation-code').textContent()).includes('/nostrads/confirm/' + campaign.id));
     const campaignShared=secp256k1.getSharedSecret(walletKey,'02'+campaign.pubkey).slice(1);
     const payload=JSON.parse(decrypt(campaign.tags.find(tag=>tag[0]==='D')[2],'nip44_v2',campaignShared));
     assert.equal(payload.confirmationSecret,secret);
@@ -302,6 +318,10 @@ try {
         await page.locator('#confirmation-language').selectOption(language);
         assert((await page.locator('#confirmation-code').textContent()).includes(campaign.id));
     }
+    await page.locator('#confirmation-integration').selectOption('server');
+    assert(await page.locator('#confirmation-browser').isHidden());
+    assert((await page.locator('#confirmation-code').textContent()).includes("req.method === 'GET'"));
+    await page.locator('#confirmation-integration').selectOption('browser');
     await mkdir(new URL('../build/qa/click-confirmation/',import.meta.url),{recursive:true});
     await page.screenshot({path:new URL('../build/qa/click-confirmation/console-setup.png',import.meta.url).pathname,fullPage:true});
     await page.evaluate(event=>{
