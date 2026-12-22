@@ -104,7 +104,7 @@ public class DelegateService extends AbstractAdService {
     private LnUrl feeCollector = null;
     private Bolt11NetworkType invoiceNetwork = Bolt11NetworkType.MAINNET;
     private final Map<String, BoundBid> negotiationListeners = new ConcurrentHashMap<>();
-    private final Map<String, String> pendingBids = new ConcurrentHashMap<>();
+    private final Map<String, PendingBid> pendingBids = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> seenOffersByBid = new ConcurrentHashMap<>();
     private final Map<String, Integer> inFlightOffersByBid = new ConcurrentHashMap<>();
     private final Map<String, SignedNostrEvent> currentBidRevisions = new HashMap<>();
@@ -362,6 +362,7 @@ public class DelegateService extends AbstractAdService {
         registerCloser(() -> {
             negotiationListeners.values().forEach(BoundBid::close);
             negotiationListeners.clear();
+            pendingBids.clear();
             clickConfirmations.close();
         });
         startService();
@@ -525,194 +526,7 @@ public class DelegateService extends AbstractAdService {
         NostrSubscription negotiationsSub = getPool()
             .subscribe(new NostrFilter().withTag("p", pubkeyHex).withKind(AdNegotiationEvent.KIND).since(Instant.now()));
 
-        negotiationsSub.addEventListener((s, event, stored) -> {
-            try {
-                if (!event.verify()) {
-                    logger.warning("Rejected negotiation event with invalid signature: " + event.getId());
-                    return;
-                }
-            } catch (Exception verificationError) {
-                logger.log(Level.WARNING, "Rejected negotiation event with invalid signature", verificationError);
-                return;
-            }
-            var dTagValue = event.getFirstTag("d");
-            if (dTagValue == null || dTagValue.size() == 0 || dTagValue.get(0) == null) return;
-            String dTag = dTagValue.get(0);
-            BoundBid b = negotiationListeners.get(dTag);
-            if (b == null) return; // bid not handled
-            AdBidEvent bidEvent = b.bidEvent();
-            if (!isActiveBid(b)) return;
-            List<NostrPublicKey> bidTargets = bidEvent.getTargetedOfferers();
-            List<NostrPublicKey> appTargets = bidEvent.getTargetedApps();
-            if (bidTargets != null && !bidTargets.contains(event.getPubkey())) return;
-            if (!reserveInFlightOffer(bidEvent.getId())) return;
-
-            logger.info(b.bidEvent().getId() + " New negotiation event received: " + event.getId());
-            Listener listener = b.listener();
-
-            AdNegotiationEvent
-                .cast(getSigner(), event, null)
-                .then(ev -> {
-                    if (!(ev instanceof AdOfferEvent) || !ev.isValid() || !isActiveBid(b)) {
-                        releaseInFlightOffer(bidEvent.getId());
-                        return null;
-                    }
-                    if (!rememberValidOffer(bidEvent.getId(), ev.getId())) {
-                        releaseInFlightOffer(bidEvent.getId());
-                        return null;
-                    }
-                    logger.info(b.bidEvent().getId() + " Processing offer event: " + ev.getId());
-                    AdOfferEvent offer = (AdOfferEvent) ev;
-
-                    if (bidTargets != null && !bidTargets.contains(offer.getPubkey())) {
-                        logger.info(
-                            b.bidEvent().getId() + " Ignoring offer from non-targeted offerer: " + offer.getPubkey().asHex()
-                        );
-                        releaseInFlightOffer(bidEvent.getId());
-                        return null;
-                    }
-
-                    if (appTargets != null && !appTargets.contains(offer.getAppPubkey())) {
-                        logger.info(
-                            b.bidEvent().getId() + " Ignoring offer from non-targeted app: " + offer.getAppPubkey().asHex()
-                        );
-                        releaseInFlightOffer(bidEvent.getId());
-                        return null;
-                    }
-                    if (!isActiveBid(b)) {
-                        releaseInFlightOffer(bidEvent.getId());
-                        return null;
-                    }
-                    Nip01
-                        .fetch(getPool(), offer.getAppPubkey())
-                        .then(nip01 -> {
-                            try {
-                                if (!isActiveBid(b)) return null;
-                                logger.info(b.bidEvent().getId() + " Nip01 fetched for offer: " + offer.getId() + ":" + nip01);
-                                LnUrl lnurl = nip01.getPaymentAddress();
-
-                                DelegateNegotiationHandler neg = new DelegateNegotiationHandler(
-                                    lnurl,
-                                    getPool(),
-                                    getSigner(),
-                                    bidEvent,
-                                    getMaxDiff(),
-                                    invoiceNetwork
-                                );
-
-                                // --- PAYOUT LIMIT CHECK BEFORE ACCEPTING OFFER ---
-                                long maxPayouts = bidEvent.getMaxPayouts();
-                                long payoutResetInterval = bidEvent.getPayoutResetInterval().getSeconds();
-                                String bidId = bidEvent.getId();
-                                if (tracker.getValue(bidId, "payouts") >= maxPayouts) {
-                                    logger.warning(
-                                        b.bidEvent().getId() + " Max payouts reached for bid: " + bidId + " (pre-accept)"
-                                    );
-                                    neg.bail(AdBailEvent.Reason.PAYOUT_LIMIT, offer);
-                                    releaseInFlightOffer(bidEvent.getId());
-                                    return null;
-                                }
-
-                                this.filterNegotiations.apply(neg, offer)
-                                    .compose(accepted -> {
-                                        return penaltyStorage
-                                            .get(neg.getBidEvent())
-                                            .compose(penalty -> {
-                                                if (!isActiveBid(b)) return AsyncTask.completed(null);
-                                                logger.info(
-                                                    b.bidEvent().getId() +
-                                                    " Negotiation filter result for offer " +
-                                                    offer.getId() +
-                                                    ": " +
-                                                    accepted
-                                                );
-                                                if (accepted) {
-                                                    if (!isActiveBid(b)) return AsyncTask.completed(null);
-                                                    neg.addListener(listener);
-
-                                                    neg.setCounterpartyPenalty(penalty);
-                                                    if (penalty > 0) {
-                                                        logger.info(
-                                                            b.bidEvent().getId() +
-                                                            " Negotiation has a penalty: " +
-                                                            penalty +
-                                                            " msats"
-                                                        );
-                                                    } else {
-                                                        logger.info(b.bidEvent().getId() + " Negotiation has no penalty");
-                                                    }
-
-                                                    logger.info("Accepting offer: " + offer.getId());
-                                                    return clickConfirmations
-                                                        .accept(
-                                                            bidId,
-                                                            offer,
-                                                            neg.getDeadline(),
-                                                            bidEvent.requiresClickConfirmation(),
-                                                            lnurl.toBech32()
-                                                        )
-                                                        .compose(recorded -> {
-                                                            if (!recorded || !isActiveBid(b)) {
-                                                                neg.close();
-                                                                return AsyncTask.completed(null);
-                                                            }
-                                                            // A fast reply may arrive before the publish acknowledgement.
-                                                            configurePaymentGate(neg, offer);
-                                                            registerNegotiation(neg, offer.getPubkey());
-                                                            return neg
-                                                                .acceptOffer(offer)
-                                                                .then(ignored -> {
-                                                                    neg.markAccepted();
-                                                                    return null;
-                                                                });
-                                                        });
-                                                } else {
-                                                    logger.info(
-                                                        b.bidEvent().getId() +
-                                                        " Negotiation rejected by filter: " +
-                                                        offer.getId()
-                                                    );
-                                                    neg.close();
-                                                }
-
-                                                return AsyncTask.completed(null);
-                                            });
-                                    })
-                                    .then(result -> {
-                                        releaseInFlightOffer(bidEvent.getId());
-                                        return result;
-                                    })
-                                    .catchException(ex -> {
-                                        releaseInFlightOffer(bidEvent.getId());
-                                        logger.log(
-                                            Level.WARNING,
-                                            b.bidEvent().getId() + " Error filtering negotiation: " + bidEvent.getId(),
-                                            ex
-                                        );
-                                        unregisterNegotiation(neg);
-                                    });
-                            } catch (Exception e) {
-                                releaseInFlightOffer(bidEvent.getId());
-                                logger.log(
-                                    Level.WARNING,
-                                    b.bidEvent().getId() + " Error processing event: " + event.getId(),
-                                    e
-                                );
-                            }
-                            return null;
-                        })
-                        .catchException(ex -> {
-                            releaseInFlightOffer(bidEvent.getId());
-                            logger.log(Level.WARNING, "Error fetching nip01 for event: " + event.getId(), ex);
-                        });
-                    return null;
-                })
-                .catchException(ex -> {
-                    releaseInFlightOffer(bidEvent.getId());
-                    logger.log(Level.WARNING, "Unable to decrypt negotiation event: " + event.getId(), ex);
-                });
-        });
-
+        negotiationsSub.addEventListener((s, event, stored) -> onNegotiation(event));
         negotiationsSub.open();
 
         registerCloser(
@@ -740,6 +554,200 @@ public class DelegateService extends AbstractAdService {
             .get()
             .wrapPromise((res, rej) -> {
                 registerCloser(() -> res.accept(null));
+            });
+    }
+
+    private void onNegotiation(SignedNostrEvent event) {
+        try {
+            if (!event.verify()) {
+                logger.warning("Rejected negotiation event with invalid signature: " + event.getId());
+                return;
+            }
+        } catch (Exception verificationError) {
+            logger.log(Level.WARNING, "Rejected negotiation event with invalid signature", verificationError);
+            return;
+        }
+        String bidId = event.getFirstTagFirstValue("d");
+        if (bidId == null) return;
+        BoundBid b;
+        synchronized (this) {
+            if (isClosed()) return;
+            b = negotiationListeners.get(bidId);
+            if (b == null) {
+                // Relays can deliver an offer while its campaign is still being written.
+                PendingBid pending = pendingBids.get(bidId);
+                if (pending != null) pending.defer(event);
+                return;
+            }
+        }
+        processOffer(b, event);
+    }
+
+    private void processOffer(BoundBid b, SignedNostrEvent event) {
+        AdBidEvent bidEvent = b.bidEvent();
+        if (!isActiveBid(b)) return;
+        List<NostrPublicKey> bidTargets = bidEvent.getTargetedOfferers();
+        List<NostrPublicKey> appTargets = bidEvent.getTargetedApps();
+        if (bidTargets != null && !bidTargets.contains(event.getPubkey())) return;
+        if (!reserveInFlightOffer(bidEvent.getId())) return;
+
+        logger.info(b.bidEvent().getId() + " New negotiation event received: " + event.getId());
+        Listener listener = b.listener();
+
+        AdNegotiationEvent
+            .cast(getSigner(), event, null)
+            .then(ev -> {
+                if (!(ev instanceof AdOfferEvent) || !ev.isValid() || !isActiveBid(b)) {
+                    releaseInFlightOffer(bidEvent.getId());
+                    return null;
+                }
+                if (!rememberValidOffer(bidEvent.getId(), ev.getId())) {
+                    releaseInFlightOffer(bidEvent.getId());
+                    return null;
+                }
+                logger.info(b.bidEvent().getId() + " Processing offer event: " + ev.getId());
+                AdOfferEvent offer = (AdOfferEvent) ev;
+
+                if (bidTargets != null && !bidTargets.contains(offer.getPubkey())) {
+                    logger.info(
+                        b.bidEvent().getId() + " Ignoring offer from non-targeted offerer: " + offer.getPubkey().asHex()
+                    );
+                    releaseInFlightOffer(bidEvent.getId());
+                    return null;
+                }
+
+                if (appTargets != null && !appTargets.contains(offer.getAppPubkey())) {
+                    logger.info(
+                        b.bidEvent().getId() + " Ignoring offer from non-targeted app: " + offer.getAppPubkey().asHex()
+                    );
+                    releaseInFlightOffer(bidEvent.getId());
+                    return null;
+                }
+                if (!isActiveBid(b)) {
+                    releaseInFlightOffer(bidEvent.getId());
+                    return null;
+                }
+                Nip01
+                    .fetch(getPool(), offer.getAppPubkey())
+                    .then(nip01 -> {
+                        try {
+                            if (!isActiveBid(b)) return null;
+                            logger.info(b.bidEvent().getId() + " Nip01 fetched for offer: " + offer.getId() + ":" + nip01);
+                            LnUrl lnurl = nip01.getPaymentAddress();
+
+                            DelegateNegotiationHandler neg = new DelegateNegotiationHandler(
+                                lnurl,
+                                getPool(),
+                                getSigner(),
+                                bidEvent,
+                                getMaxDiff(),
+                                invoiceNetwork
+                            );
+
+                            // --- PAYOUT LIMIT CHECK BEFORE ACCEPTING OFFER ---
+                            long maxPayouts = bidEvent.getMaxPayouts();
+                            long payoutResetInterval = bidEvent.getPayoutResetInterval().getSeconds();
+                            String bidId = bidEvent.getId();
+                            if (tracker.getValue(bidId, "payouts") >= maxPayouts) {
+                                logger.warning(
+                                    b.bidEvent().getId() + " Max payouts reached for bid: " + bidId + " (pre-accept)"
+                                );
+                                neg.bail(AdBailEvent.Reason.PAYOUT_LIMIT, offer);
+                                releaseInFlightOffer(bidEvent.getId());
+                                return null;
+                            }
+
+                            this.filterNegotiations.apply(neg, offer)
+                                .compose(accepted -> {
+                                    return penaltyStorage
+                                        .get(neg.getBidEvent())
+                                        .compose(penalty -> {
+                                            if (!isActiveBid(b)) return AsyncTask.completed(null);
+                                            logger.info(
+                                                b.bidEvent().getId() +
+                                                " Negotiation filter result for offer " +
+                                                offer.getId() +
+                                                ": " +
+                                                accepted
+                                            );
+                                            if (accepted) {
+                                                if (!isActiveBid(b)) return AsyncTask.completed(null);
+                                                neg.addListener(listener);
+
+                                                neg.setCounterpartyPenalty(penalty);
+                                                if (penalty > 0) {
+                                                    logger.info(
+                                                        b.bidEvent().getId() +
+                                                        " Negotiation has a penalty: " +
+                                                        penalty +
+                                                        " msats"
+                                                    );
+                                                } else {
+                                                    logger.info(b.bidEvent().getId() + " Negotiation has no penalty");
+                                                }
+
+                                                logger.info("Accepting offer: " + offer.getId());
+                                                return clickConfirmations
+                                                    .accept(
+                                                        bidId,
+                                                        offer,
+                                                        neg.getDeadline(),
+                                                        bidEvent.requiresClickConfirmation(),
+                                                        lnurl.toBech32()
+                                                    )
+                                                    .compose(recorded -> {
+                                                        if (!recorded || !isActiveBid(b)) {
+                                                            neg.close();
+                                                            return AsyncTask.completed(null);
+                                                        }
+                                                        // A fast reply may arrive before the publish acknowledgement.
+                                                        configurePaymentGate(neg, offer);
+                                                        registerNegotiation(neg, offer.getPubkey());
+                                                        return neg
+                                                            .acceptOffer(offer)
+                                                            .then(ignored -> {
+                                                                neg.markAccepted();
+                                                                return null;
+                                                            });
+                                                    });
+                                            } else {
+                                                logger.info(
+                                                    b.bidEvent().getId() + " Negotiation rejected by filter: " + offer.getId()
+                                                );
+                                                neg.close();
+                                            }
+
+                                            return AsyncTask.completed(null);
+                                        });
+                                })
+                                .then(result -> {
+                                    releaseInFlightOffer(bidEvent.getId());
+                                    return result;
+                                })
+                                .catchException(ex -> {
+                                    releaseInFlightOffer(bidEvent.getId());
+                                    logger.log(
+                                        Level.WARNING,
+                                        b.bidEvent().getId() + " Error filtering negotiation: " + bidEvent.getId(),
+                                        ex
+                                    );
+                                    unregisterNegotiation(neg);
+                                });
+                        } catch (Exception e) {
+                            releaseInFlightOffer(bidEvent.getId());
+                            logger.log(Level.WARNING, b.bidEvent().getId() + " Error processing event: " + event.getId(), e);
+                        }
+                        return null;
+                    })
+                    .catchException(ex -> {
+                        releaseInFlightOffer(bidEvent.getId());
+                        logger.log(Level.WARNING, "Error fetching nip01 for event: " + event.getId(), ex);
+                    });
+                return null;
+            })
+            .catchException(ex -> {
+                releaseInFlightOffer(bidEvent.getId());
+                logger.log(Level.WARNING, "Unable to decrypt negotiation event: " + event.getId(), ex);
             });
     }
 
@@ -1063,6 +1071,22 @@ public class DelegateService extends AbstractAdService {
         }
     }
 
+    private static final class PendingBid {
+
+        final AdBidEvent bid;
+        final Map<String, SignedNostrEvent> offers = new LinkedHashMap<>();
+
+        PendingBid(AdBidEvent bid) {
+            this.bid = bid;
+        }
+
+        void defer(SignedNostrEvent event) {
+            if (offers.size() >= MAX_IN_FLIGHT_OFFERS_PER_BID) return;
+            List<NostrPublicKey> targets = bid.getTargetedOfferers();
+            if (targets == null || targets.contains(event.getPubkey())) offers.putIfAbsent(event.getId(), event);
+        }
+    }
+
     private synchronized void reserveBid(AdBidEvent bidEvent) {
         if (isClosed()) throw new IllegalStateException("Delegate service is closed");
         cleanupExpiredBids();
@@ -1071,7 +1095,7 @@ public class DelegateService extends AbstractAdService {
         }
         if (
             negotiationListeners.containsKey(bidEvent.getId()) ||
-            pendingBids.putIfAbsent(bidEvent.getId(), bidEvent.getPubkey().asHex()) != null
+            pendingBids.putIfAbsent(bidEvent.getId(), new PendingBid(bidEvent)) != null
         ) {
             throw new IllegalStateException("Bid already being handled: " + bidEvent.getId());
         }
@@ -1129,10 +1153,20 @@ public class DelegateService extends AbstractAdService {
         // cancellation can arrive while VStore is writing it.
         return rememberAcceptedBid(bid)
             .then(ignored -> {
+                PendingBid pending;
                 synchronized (DelegateService.this) {
                     checkPendingBid(bid);
+                    pending = pendingBids.remove(bid.getId());
+                    if (pending == null) throw new IllegalStateException("Campaign reservation was withdrawn");
                     negotiationListeners.put(bid.getId(), bound);
-                    pendingBids.remove(bid.getId());
+                }
+                // An early offer must pass all the same checks as a live one.
+                for (SignedNostrEvent event : pending.offers.values()) {
+                    try {
+                        processOffer(bound, event);
+                    } catch (Exception error) {
+                        logger.log(Level.WARNING, "Unable to process deferred offer: " + event.getId(), error);
+                    }
                 }
                 return null;
             });
@@ -1202,7 +1236,11 @@ public class DelegateService extends AbstractAdService {
             .stream()
             .filter(bound -> bound.bidEvent().getPubkey().equals(candidate.getPubkey()))
             .count();
-        long pendingForAdvertiser = pendingBids.values().stream().filter(candidate.getPubkey().asHex()::equals).count();
+        long pendingForAdvertiser = pendingBids
+            .values()
+            .stream()
+            .filter(pending -> pending.bid.getPubkey().equals(candidate.getPubkey()))
+            .count();
         return advertiserBids + pendingForAdvertiser < maxTrackedBidsPerAdvertiser;
     }
 

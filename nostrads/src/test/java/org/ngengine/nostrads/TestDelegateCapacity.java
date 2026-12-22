@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -34,6 +35,7 @@ import org.ngengine.nostrads.client.services.PenaltyStorage;
 import org.ngengine.nostrads.client.services.delegate.DelegateService;
 import org.ngengine.nostrads.client.services.delegate.Tracker;
 import org.ngengine.nostrads.protocol.AdBidEvent;
+import org.ngengine.nostrads.protocol.negotiation.AdOfferEvent;
 import org.ngengine.nostrads.protocol.types.AdMimeType;
 import org.ngengine.nostrads.protocol.types.AdPriceSlot;
 import org.ngengine.nostrads.protocol.types.AdSize;
@@ -45,7 +47,6 @@ import org.ngengine.platform.VStore;
 public class TestDelegateCapacity {
 
     @Test
-    @SuppressWarnings("unchecked")
     public void configurableAdvertiserLimitRetainsTheGlobalLimit() throws Exception {
         VStore store = new VStore(null) {
             @Override
@@ -77,20 +78,20 @@ public class TestDelegateCapacity {
                 tracker
             )
         ) {
-            Field pendingField = DelegateService.class.getDeclaredField("pendingBids");
-            pendingField.setAccessible(true);
-            Map<String, String> pending = (Map<String, String>) pendingField.get(service);
+            Method reserve = DelegateService.class.getDeclaredMethod("reserveBid", AdBidEvent.class);
+            reserve.setAccessible(true);
             Method capacity = DelegateService.class.getDeclaredMethod("hasTrackingCapacity", AdBidEvent.class);
             capacity.setAccessible(true);
-            for (int i = 0; i < 8; i++) pending.put("bid-" + i, candidate.getPubkey().asHex());
+            for (int i = 0; i < 8; i++) reserve.invoke(service, campaign(signer, signer, i));
             assertFalse((Boolean) capacity.invoke(service, candidate));
             service.setMaxTrackedBidsPerAdvertiser(32);
             assertTrue((Boolean) capacity.invoke(service, candidate));
-            for (int i = 8; i < 32; i++) pending.put("bid-" + i, candidate.getPubkey().asHex());
+            for (int i = 8; i < 32; i++) reserve.invoke(service, campaign(signer, signer, i));
             assertFalse((Boolean) capacity.invoke(service, candidate));
             service.setMaxTrackedBidsPerAdvertiser(64);
             assertTrue((Boolean) capacity.invoke(service, candidate));
-            for (int i = 32; i < 64; i++) pending.put("bid-" + i, "another-advertiser");
+            NostrKeyPairSigner other = NostrKeyPairSigner.generate();
+            for (int i = 32; i < 64; i++) reserve.invoke(service, campaign(signer, other, i));
             assertFalse((Boolean) capacity.invoke(service, candidate));
             assertThrows(IllegalArgumentException.class, () -> service.setMaxTrackedBidsPerAdvertiser(0));
             assertThrows(IllegalArgumentException.class, () -> service.setMaxTrackedBidsPerAdvertiser(65));
@@ -157,14 +158,36 @@ public class TestDelegateCapacity {
             Map<?, ?> active = (Map<?, ?>) listeners.get(service);
             List<AsyncTask<?>> tasks = new ArrayList<>();
             AdBidEvent cancelled = campaign(signer, advertiser, 0);
+            AdBidEvent delayed = campaign(signer, advertiser, 1);
+            Field seenField = DelegateService.class.getDeclaredField("seenOffersByBid");
+            seenField.setAccessible(true);
+            Map<?, ?> seen = (Map<?, ?>) seenField.get(service);
+            AdOfferEvent early = new AdOfferEvent.OfferBuilder(advertiser.getPublicKey().await())
+                .withExpiration(Instant.now().plusSeconds(120))
+                .build(advertiser, delayed)
+                .await();
             try {
                 tasks.add((AsyncTask<?>) process.invoke(service, cancelled));
-                for (int i = 1; i < count; i++) {
+                tasks.add((AsyncTask<?>) process.invoke(service, delayed));
+                for (int i = 2; i < count; i++) {
                     tasks.add((AsyncTask<?>) process.invoke(service, campaign(signer, advertiser, i)));
                 }
                 assertTrue(submitted.await(5, TimeUnit.SECONDS));
                 assertTrue(active.isEmpty());
                 assertTrue(tasks.stream().noneMatch(AsyncTask::isDone));
+
+                Method receive = DelegateService.class.getDeclaredMethod("onNegotiation", SignedNostrEvent.class);
+                receive.setAccessible(true);
+                receive.invoke(service, early);
+                receive.invoke(service, early);
+                receive.invoke(
+                    service,
+                    new AdOfferEvent.OfferBuilder(advertiser.getPublicKey().await())
+                        .withExpiration(Instant.now().plusSeconds(120))
+                        .build(advertiser, cancelled)
+                        .await()
+                );
+                assertTrue(seen.isEmpty());
 
                 SignedNostrEvent deletion = advertiser
                     .sign(new UnsignedNostrEvent().withKind(5).withTag("e", cancelled.getId()).withContent(""))
@@ -179,6 +202,20 @@ public class TestDelegateCapacity {
             for (int i = 1; i < count; i++) tasks.get(i).await();
             assertFalse(active.containsKey(cancelled.getId()));
             assertEquals(count - 1, active.size());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                Object offers = seen.get(delayed.getId());
+                if (offers != null) {
+                    synchronized (offers) {
+                        if (Set.of(early.getId()).equals(offers)) {
+                            assertEquals(1, seen.size());
+                            return;
+                        }
+                    }
+                }
+                Thread.sleep(10);
+            }
+            throw new AssertionError("The early offer was not processed after the campaign was saved");
         } finally {
             pool.close();
         }
