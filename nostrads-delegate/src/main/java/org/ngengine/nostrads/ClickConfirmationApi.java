@@ -53,7 +53,7 @@ import org.ngengine.platform.NGEPlatform;
  */
 public final class ClickConfirmationApi implements AutoCloseable {
 
-    public static final String PATH = "/v1/confirm";
+    public static final String PATH = "/confirm";
     private final DelegateService delegate;
     private final HttpServer server;
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
@@ -88,7 +88,7 @@ public final class ClickConfirmationApi implements AutoCloseable {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(HexFormat.of().parseHex(secret), "HmacSHA256"));
             byte[] expected = mac.doFinal(
-                ("nostrads-click-v1\n" + bidId + "\n" + offerId + "\n" + timestamp).getBytes(StandardCharsets.UTF_8)
+                ("nostrads-click\n" + bidId + "\n" + offerId + "\n" + timestamp).getBytes(StandardCharsets.UTF_8)
             );
             return MessageDigest.isEqual(expected, HexFormat.of().parseHex(signature));
         } catch (Exception error) {

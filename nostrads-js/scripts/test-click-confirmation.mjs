@@ -7,13 +7,13 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import vm from 'node:vm';
 import {browserConfirmationSnippet, confirmationEndpoint, confirmationSnippet} from '../src/console/components/click-confirmation.js';
 
-const endpoint = 'https://delegate.example/v1/confirm';
+const endpoint = 'https://delegate.example/confirm';
 const bid = 'a'.repeat(64), offer = 'b'.repeat(64), secret = '01'.repeat(32);
-assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {version: 1, url: endpoint}}), endpoint);
-for (const url of ['http://delegate.example/v1/confirm', endpoint + '?secret=bad', endpoint + '#bad', 'https://user:password@delegate.example/v1/confirm']) {
-    assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {version: 1, url}}), null);
+assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {url: endpoint}}), endpoint);
+for (const url of ['http://delegate.example/confirm', endpoint + '?secret=bad', endpoint + '#bad', 'https://user:password@delegate.example/confirm']) {
+    assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {url}}), null);
 }
-assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {version: 2, url: endpoint}}), null);
+assert.equal(confirmationEndpoint({'nostrads:click_confirmation': {}}), null);
 const landing = 'https://advertiser.example/landing';
 const script = browserConfirmationSnippet(bid);
 assert(script.startsWith('<script>') && script.endsWith('</script>'));
@@ -66,7 +66,7 @@ assert.equal(forwarded.url, endpoint);
 assert.equal(confirmation.bid_id, bid);
 assert.equal(confirmation.offer_id, offer);
 assert.equal(forwarded.options.headers['X-NostrAds-Signature'], createHmac('sha256', Buffer.from(secret, 'hex'))
-    .update(`nostrads-click-v1\n${bid}\n${offer}\n${confirmation.timestamp}`).digest('hex'));
+    .update(`nostrads-click\n${bid}\n${offer}\n${confirmation.timestamp}`).digest('hex'));
 assert(!JSON.stringify(signedRequests).includes(secret));
 
 const requests = [];
@@ -93,7 +93,7 @@ assert.deepEqual(Object.keys(body).sort(), ['bid_id', 'offer_id', 'timestamp']);
 assert.equal(body.bid_id, bid);
 assert.equal(body.offer_id, offer);
 assert.equal(options.headers['X-NostrAds-Signature'], createHmac('sha256', Buffer.from(secret, 'hex'))
-    .update(`nostrads-click-v1\n${bid}\n${offer}\n${body.timestamp}`).digest('hex'));
+    .update(`nostrads-click\n${bid}\n${offer}\n${body.timestamp}`).digest('hex'));
 assert(!JSON.stringify(requests).includes(secret), 'secret leaked into the confirmation request');
 for (const input of [undefined, 'invalid', [offer]]) {
     const ignored = new EventEmitter(); ignored.statusCode = 200;
@@ -135,7 +135,7 @@ assert len(calls) == 1
 url, options = calls[0]
 body = options['json']
 assert url == data['endpoint'] and body['bid_id'] == data['bid'] and body['offer_id'] == data['offer']
-message = 'nostrads-click-v1\\n' + body['bid_id'] + '\\n' + body['offer_id'] + '\\n' + str(body['timestamp'])
+message = 'nostrads-click\\n' + body['bid_id'] + '\\n' + body['offer_id'] + '\\n' + str(body['timestamp'])
 expected = hmac.new(bytes.fromhex(data['secret']), message.encode(), hashlib.sha256).hexdigest()
 assert options['headers']['X-NostrAds-Signature'] == expected
 assert options['allow_redirects'] is False
@@ -153,7 +153,7 @@ assert namespace['nostrads_click_endpoint']() == ('', 204)
 assert len(calls) == 1 and calls[0][0] == data['endpoint']
 body = calls[0][1]['json']
 assert body['bid_id'] == data['bid'] and body['offer_id'] == data['offer']
-message = 'nostrads-click-v1\\n' + body['bid_id'] + '\\n' + body['offer_id'] + '\\n' + str(body['timestamp'])
+message = 'nostrads-click\\n' + body['bid_id'] + '\\n' + body['offer_id'] + '\\n' + str(body['timestamp'])
 assert calls[0][1]['headers']['X-NostrAds-Signature'] == hmac.new(bytes.fromhex(data['secret']), message.encode(), hashlib.sha256).hexdigest()
 `], {input: JSON.stringify({source: python, browser_source: pythonEndpoint, endpoint, bid, offer, secret}), encoding: 'utf8'});
 assert.equal(exercised.status, 0, exercised.stderr);
@@ -188,7 +188,7 @@ ${php.replace(/^<\?php/, '').replace(/\?>$/, '')}
 if(count($captured)!==1) throw new \\RuntimeException('Confirmation missing');
 [$url,$options]=$captured[0];
 $body=json_decode($options[CURLOPT_POSTFIELDS],true);
-$expected=hash_hmac('sha256',"nostrads-click-v1\\n".$body['bid_id']."\\n".$body['offer_id']."\\n".$body['timestamp'],hex2bin('${secret}'));
+$expected=hash_hmac('sha256',"nostrads-click\\n".$body['bid_id']."\\n".$body['offer_id']."\\n".$body['timestamp'],hex2bin('${secret}'));
 if($url!=='${endpoint}' || $body['bid_id']!=='${bid}' || $body['offer_id']!=='${offer}' ||
     $options[CURLOPT_HTTPHEADER][1]!=='X-NostrAds-Signature: '.$expected) throw new \\RuntimeException('Invalid confirmation');
 echo "PHP confirmation snippet runtime passed\\n";

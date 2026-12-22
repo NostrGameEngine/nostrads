@@ -53,7 +53,7 @@ const now = Math.floor(Date.now() / 1000);
 const profile = (privateKey, createdAt, tags, content) => signEvent({kind:0, created_at:createdAt, tags, content:JSON.stringify(content)}, privateKey);
 const delegate = profile(walletKey, now, [['t','nip-ad:delegate']], {
     name:'Public delegate', about:'A public provider', verified:true, 'nostrads:fees':'1000:0.01:10000',
-    'nostrads:click_confirmation': {version:1,url:'https://delegate.example/v1/confirm'}
+    'nostrads:click_confirmation': {url:'https://delegate.example/confirm'}
 });
 const older = profile(walletKey, now - 10, [['t','nip-ad:delegate']], {name:'Outdated delegate'});
 const unmarked = profile(advertiserKey, now, [['t','nip-ad:advertiser']], {name:'Advertiser'});

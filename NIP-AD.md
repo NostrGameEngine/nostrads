@@ -535,13 +535,13 @@ eg.
 
 ### Capability discovery
 
-A delegate supporting version 1 MUST publish the following field in its signed NIP-01 profile, together with the `nip-ad:delegate` role marker:
+A delegate offering click confirmation MUST include the following field in the content of its signed NIP-01 profile, together with the `nip-ad:delegate` role marker.
 
 ```json
-{"nostrads:click_confirmation": {"version": 1, "url": "https://delegate.example.org/v1/confirm"}}
+{"nostrads:click_confirmation": {"url": "https://delegate.example.org/confirm"}}
 ```
 
-The URL MUST use HTTPS, have path `/v1/confirm`, and contain no user information, query or fragment. The profile MUST be signed by the campaign's delegate key. A delegate without this capability MUST NOT accept campaigns requiring confirmation. A console MUST NOT enable confirmation for an unsupported delegate. A disabled or unconfigured confirmation service MUST NOT be advertised.
+The URL MUST use HTTPS, have path `/confirm`, and contain no user information, query or fragment. The profile MUST be signed by the campaign's delegate key. A delegate without this capability MUST NOT accept campaigns requiring confirmation. A console MUST NOT enable confirmation for an unsupported delegate. A disabled or unconfigured confirmation service MUST NOT be advertised.
 
 ### Campaign configuration and secret
 
@@ -560,7 +560,7 @@ The secret MUST NOT be included in public event content or tags, the landing URL
 The advertiser backend reads `nostrads_offer` on the landing page, validates the request according to its own policy, and sends an HTTPS POST to the delegate's advertised endpoint. It MUST NOT forward the secret or a confirmation signature to the visitor.
 
 ```http
-POST /v1/confirm
+POST /confirm
 Content-Type: application/json
 X-NostrAds-Signature: <64 lowercase hexadecimal characters>
 
@@ -570,7 +570,7 @@ X-NostrAds-Signature: <64 lowercase hexadecimal characters>
 Both IDs MUST be 64 lowercase hexadecimal characters. `timestamp` MUST be an integer Unix timestamp in seconds within 300 seconds of the delegate's current time. The signature is lowercase hexadecimal HMAC-SHA256 using the decoded 32-byte campaign secret as key and the UTF-8 encoding of this canonical message as input, with literal LF characters between fields and no trailing LF:
 
 ```text
-nostrads-click-v1
+nostrads-click
 <bid_id>
 <offer_id>
 <decimal timestamp>

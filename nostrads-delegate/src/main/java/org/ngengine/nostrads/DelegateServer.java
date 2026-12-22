@@ -286,7 +286,7 @@ public class DelegateServer {
 
         userMetadata.metadata.remove(AdProfileMetadata.CLICK_CONFIRMATION);
         if (confirmationUrl != null) {
-            userMetadata.metadata.put(AdProfileMetadata.CLICK_CONFIRMATION, Map.of("version", 1, "url", confirmationUrl));
+            userMetadata.metadata.put(AdProfileMetadata.CLICK_CONFIRMATION, Map.of("url", confirmationUrl));
         }
 
         try {

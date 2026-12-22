@@ -64,7 +64,7 @@ public class TestClickConfirmationApi {
         return HexFormat
             .of()
             .formatHex(
-                mac.doFinal(("nostrads-click-v1\n" + bid + "\n" + offer + "\n" + timestamp).getBytes(StandardCharsets.UTF_8))
+                mac.doFinal(("nostrads-click\n" + bid + "\n" + offer + "\n" + timestamp).getBytes(StandardCharsets.UTF_8))
             );
     }
 

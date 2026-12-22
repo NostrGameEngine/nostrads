@@ -128,14 +128,14 @@ public class TestClickProtocol {
     @Test
     public void capabilityEndpointCannotContainCredentialsOrQuerySecrets() {
         assertEquals(
-            "https://delegate.example/v1/confirm",
-            AdProfileMetadata.confirmationEndpoint("https://delegate.example/v1/confirm")
+            "https://delegate.example/confirm",
+            AdProfileMetadata.confirmationEndpoint("https://delegate.example/confirm")
         );
         for (String invalid : new String[] {
-            "http://delegate.example/v1/confirm",
-            "https://delegate.example/v1/confirm?secret=x",
-            "https://user:pass@delegate.example/v1/confirm",
-            "https://delegate.example/v1/confirm#fragment",
+            "http://delegate.example/confirm",
+            "https://delegate.example/confirm?secret=x",
+            "https://user:pass@delegate.example/confirm",
+            "https://delegate.example/confirm#fragment",
         }) {
             assertThrows(IllegalArgumentException.class, () -> AdProfileMetadata.confirmationEndpoint(invalid));
         }

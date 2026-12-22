@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     command:
       - --confirmation-url
-      - ${NOSTRADS_CONFIRMATION_URL:?Set the HTTPS /v1/confirm URL configured in your tunnel}
+      - ${NOSTRADS_CONFIRMATION_URL:?Set the HTTPS /confirm URL configured in your tunnel}
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     volumes:

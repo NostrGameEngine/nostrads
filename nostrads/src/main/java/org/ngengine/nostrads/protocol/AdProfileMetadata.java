@@ -55,9 +55,9 @@ public final class AdProfileMetadata {
             uri.getUserInfo() != null ||
             uri.getRawQuery() != null ||
             uri.getRawFragment() != null ||
-            !"/v1/confirm".equals(uri.getPath())
+            !"/confirm".equals(uri.getPath())
         ) {
-            throw new IllegalArgumentException("Confirmation URL must be an HTTPS /v1/confirm endpoint");
+            throw new IllegalArgumentException("Confirmation URL must be an HTTPS /confirm endpoint");
         }
         return endpoint;
     }

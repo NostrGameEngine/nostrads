@@ -2,9 +2,9 @@ import {safeLinkUrl} from '../ad-render.js';
 
 export function confirmationEndpoint(profile) {
     const capability = profile?.['nostrads:click_confirmation'];
-    if (capability?.version !== 1 || !safeLinkUrl(capability.url)) return null;
+    if (!safeLinkUrl(capability?.url)) return null;
     const url = new URL(capability.url);
-    return url.pathname === '/v1/confirm' && !url.search && !url.hash ? url.href : null;
+    return url.pathname === '/confirm' && !url.search && !url.hash ? url.href : null;
 }
 
 function websiteConfirmationPath(bidId) {
@@ -35,7 +35,7 @@ export function browserConfirmationSnippet(bidId = null) {
 export function confirmationSnippet(language, endpoint, bidId, landingPage, mode = 'server') {
     const websitePath = websiteConfirmationPath(bidId);
     if (!confirmationEndpoint({
-        'nostrads:click_confirmation': {version: 1, url: endpoint}
+        'nostrads:click_confirmation': {url: endpoint}
     })) throw new Error('Invalid campaign setup');
     const landing = new URL(landingPage);
     const origin = JSON.stringify(landing.origin);
@@ -74,7 +74,7 @@ ${phpInput}function confirmNostrAdsClick($offer) {
     for ($attempt = 0; $attempt < 3; $attempt++) {
         $timestamp = time();
         $bid = '${bidId}';
-        $signature = hash_hmac('sha256', "nostrads-click-v1\\n" . $bid . "\\n" . $offer . "\\n" . $timestamp, hex2bin($secret));
+        $signature = hash_hmac('sha256', "nostrads-click\\n" . $bid . "\\n" . $offer . "\\n" . $timestamp, hex2bin($secret));
         $ch = curl_init(${phpQuote(endpoint)});
         curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 5,
@@ -128,7 +128,7 @@ def confirm_nostrads_click(offer):
     for attempt in range(3):
         timestamp = int(time.time())
         bid = '${bidId}'
-        message = f'nostrads-click-v1\\n{bid}\\n{offer}\\n{timestamp}'
+        message = f'nostrads-click\\n{bid}\\n{offer}\\n{timestamp}'
         signature = hmac.new(bytes.fromhex(secret), message.encode(), hashlib.sha256).hexdigest()
         try:
             result = requests.post(${JSON.stringify(endpoint)},
@@ -180,7 +180,7 @@ async function confirmNostrAdsClick(offer) {
     for (let attempt = 0; attempt < 3; attempt++) {
         const timestamp = Math.floor(Date.now() / 1000);
         const signature = createHmac('sha256', Buffer.from(secret, 'hex'))
-            .update(\`nostrads-click-v1\\n\${bid}\\n\${offer}\\n\${timestamp}\`).digest('hex');
+            .update(\`nostrads-click\\n\${bid}\\n\${offer}\\n\${timestamp}\`).digest('hex');
         try {
             const result = await fetch(${JSON.stringify(endpoint)}, {
                 method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
