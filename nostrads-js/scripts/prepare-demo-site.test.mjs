@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { versionDisplayAssets } from './version-display-assets.mjs';
+import { versionConsoleAssets, versionDisplayAssets } from './version-display-assets.mjs';
 import { prepareDemoSite } from './prepare-demo-site.mjs';
 
 const commit = 'a'.repeat(40);
@@ -109,5 +109,35 @@ test('home and embed use a new client and worker version when only the worker ch
         assert.equal(await version(), first);
         await writeFile(join(root, 'nostrads-worker.js'), 'worker 2');
         assert.notEqual(await version(), first);
+    });
+});
+
+test('console imports, compiled bindings and the editor form share the deployment version', async () => {
+    await fixture(async root => {
+        const site = pathToFileURL(root + '/');
+        await mkdir(join(root, 'console/components'));
+        const modules = ['index.html', 'index.js', 'components/session.js', 'components/options.js',
+            'components/private-campaigns.js', 'edit/edit.js', 'edit/creative.js', 'edit/preview.js'];
+        for (const file of modules) {
+            await writeFile(join(root, 'console', file), await readFile(new URL('../src/console/' + file, import.meta.url)));
+        }
+        const read = file => readFile(join(root, 'console', file), 'utf8');
+        for (const sha of [commit, commit, 'b'.repeat(40)]) {
+            await versionConsoleAssets(site, sha);
+            const html = await read('index.html');
+            assert(html.includes(`src="./index.js?v=${sha}"`));
+            assert(html.includes(`href="./edit/edit.css?v=${sha}"`));
+            const dashboard = await read('index.js');
+            assert(dashboard.includes(`import('./edit/edit.js?v=${sha}')`));
+            assert(dashboard.includes(`new URL('./edit/form.html?v=${sha}'`));
+            assert(dashboard.includes(`from './components/session.js?v=${sha}'`));
+            assert((await read('components/private-campaigns.js')).includes(`from './session.js?v=${sha}'`));
+            assert((await read('edit/edit.js')).includes(`from '../components/session.js?v=${sha}'`));
+            for (const file of ['components/session.js', 'components/options.js']) {
+                assert((await read(file)).includes(`from '../nostr-ads.js?v=${sha}'`));
+            }
+        }
+        await prepareDemoSite(root, {}, commit);
+        assert((await read('index.html')).includes(`src="./index.js?v=${commit}"`));
     });
 });
