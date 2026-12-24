@@ -90,11 +90,16 @@ public class TestBidLifetime {
     @Test
     public void rejectsExpiredCampaignsAndMissingExpirations() throws Exception {
         assertFalse(bid(Instant.now().minusSeconds(60)).isValid());
-        assertFalse(bid(null).isValid());
+        AdBidEvent missing = bid(null);
+        Exception error = assertThrows(Exception.class, missing::checkValid);
+        assertEquals("Bid expiration is required", error.getMessage());
     }
 
     @Test
     public void rejectsCampaignsLongerThanTenYears() throws Exception {
-        assertFalse(bid(Instant.now().plus(Duration.ofDays(3651))).isValid());
+        AdBidEvent tooLong = bid(Instant.now().plus(Duration.ofDays(3651)));
+        Exception error = assertThrows(Exception.class, tooLong::checkValid);
+        assertTrue(error.getMessage().contains(tooLong.getCreatedAt().plus(Duration.ofDays(3650)).toString()));
+        assertTrue(error.getMessage().contains("3650 days"));
     }
 }

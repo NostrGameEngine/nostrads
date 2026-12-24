@@ -308,9 +308,14 @@ public class AdBidEvent extends AdEvent {
     @Override
     public void checkValid() throws Exception {
         super.checkValid();
-        Instant expiration = getExpiration();
-        if (expiration == null || expiration.isAfter(getCreatedAt().plus(MAX_EVENT_LIFETIME))) {
-            throw new Exception("Bid expiration is missing or exceeds the maximum lifetime");
+        // Nostr events without an expiration are long-lived by default. Bids require an explicit date.
+        String expiration = getFirstTagFirstValue("expiration");
+        if (expiration == null || expiration.isEmpty()) throw new Exception("Bid expiration is required");
+        Instant latestExpiration = getCreatedAt().plus(MAX_EVENT_LIFETIME);
+        if (getExpiration().isAfter(latestExpiration)) {
+            throw new Exception(
+                "Bid must expire by " + latestExpiration + " (" + MAX_EVENT_LIFETIME.toDays() + " days after creation)"
+            );
         }
         String description = getDescription();
         if (description.length() > MAX_DESCRIPTION_LENGTH) throw new Exception("Description is too long");

@@ -275,7 +275,9 @@ public class ConsoleNetwork {
                     if (!List.of("daily", "weekly", "monthly", "yearly", "never").contains(period)) {
                         throw new IllegalStateException("Invalid budget period");
                     }
-                    if (!"never".equals(period)) budget.put("renewsAt", amount(result.get("renews_at")));
+                    if (!"never".equals(period) && result.get("renews_at") != null) {
+                        budget.put("renewsAt", amount(result.get("renews_at")));
+                    }
                     budget.put("status", "limited");
                     budget.put("totalMsats", total);
                     budget.put("usedMsats", used);
