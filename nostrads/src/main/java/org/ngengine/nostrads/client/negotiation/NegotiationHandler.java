@@ -87,7 +87,15 @@ public abstract class NegotiationHandler {
         this.deadline = java.util.Objects.requireNonNull(deadline);
     }
 
-    private AdOfferEvent offer; // the offer we are negotiating on
+    private volatile AdOfferEvent offer;
+    private volatile java.util.function.Consumer<AdOfferEvent> onOpen;
+
+    public void onOfferReady(java.util.function.Consumer<AdOfferEvent> callback) {
+        this.onOpen = callback;
+        AdOfferEvent current = offer;
+        if (current != null && callback != null) callback.accept(current);
+    }
+
     private int counterpartyPenalty = 0;
     private int localPenalty = 0;
 
@@ -188,6 +196,8 @@ public abstract class NegotiationHandler {
 
     public void open(@Nonnull AdOfferEvent offer) {
         this.offer = offer;
+        java.util.function.Consumer<AdOfferEvent> callback = onOpen;
+        if (callback != null) callback.accept(offer);
     }
 
     /**

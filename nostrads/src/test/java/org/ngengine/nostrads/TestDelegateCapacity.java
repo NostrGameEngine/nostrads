@@ -47,7 +47,7 @@ import org.ngengine.platform.VStore;
 public class TestDelegateCapacity {
 
     @Test
-    public void configurableAdvertiserLimitRetainsTheGlobalLimit() throws Exception {
+    public void defaultCapacityExceedsLegacyLimitsAndSupportsExplicitQuota() throws Exception {
         VStore store = new VStore(null) {
             @Override
             public AsyncTask<Boolean> exists(String path) {
@@ -83,7 +83,7 @@ public class TestDelegateCapacity {
             Method capacity = DelegateService.class.getDeclaredMethod("hasTrackingCapacity", AdBidEvent.class);
             capacity.setAccessible(true);
             for (int i = 0; i < 8; i++) reserve.invoke(service, campaign(signer, signer, i));
-            assertFalse((Boolean) capacity.invoke(service, candidate));
+            assertTrue((Boolean) capacity.invoke(service, candidate));
             service.setMaxTrackedBidsPerAdvertiser(32);
             assertTrue((Boolean) capacity.invoke(service, candidate));
             for (int i = 8; i < 32; i++) reserve.invoke(service, campaign(signer, signer, i));
@@ -92,9 +92,12 @@ public class TestDelegateCapacity {
             assertTrue((Boolean) capacity.invoke(service, candidate));
             NostrKeyPairSigner other = NostrKeyPairSigner.generate();
             for (int i = 32; i < 64; i++) reserve.invoke(service, campaign(signer, other, i));
-            assertFalse((Boolean) capacity.invoke(service, candidate));
-            assertThrows(IllegalArgumentException.class, () -> service.setMaxTrackedBidsPerAdvertiser(0));
-            assertThrows(IllegalArgumentException.class, () -> service.setMaxTrackedBidsPerAdvertiser(65));
+            assertTrue((Boolean) capacity.invoke(service, candidate));
+            service.setMaxTrackedBidsPerAdvertiser(0);
+            for (int i = 64; i < 74; i++) reserve.invoke(service, campaign(signer, signer, i));
+            assertTrue((Boolean) capacity.invoke(service, candidate));
+            service.setMaxTrackedBidsPerAdvertiser(1000);
+            assertThrows(IllegalArgumentException.class, () -> service.setMaxTrackedBidsPerAdvertiser(-1));
         } finally {
             pool.close();
         }

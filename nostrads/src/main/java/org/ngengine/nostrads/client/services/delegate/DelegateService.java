@@ -107,9 +107,7 @@ public class DelegateService extends AbstractAdService implements ClickReceiver 
     private final Map<String, Set<String>> seenOffersByBid = new ConcurrentHashMap<>();
     private final Map<String, Integer> inFlightOffersByBid = new ConcurrentHashMap<>();
     private final Map<String, SignedNostrEvent> currentBidRevisions = new HashMap<>();
-    private static final int MAX_TRACKED_BIDS = 64;
-    private static final int MAX_TRACKED_BIDS_PER_ADVERTISER = 8;
-    private volatile int maxTrackedBidsPerAdvertiser = MAX_TRACKED_BIDS_PER_ADVERTISER;
+    private volatile int maxTrackedBidsPerAdvertiser;
     private static final int MAX_IN_FLIGHT_OFFERS_PER_BID = 8;
     private static final int MAX_SEEN_OFFERS_PER_BID = 256;
     private static final int MAX_RECOVERY_EVENTS = 20_000;
@@ -399,9 +397,7 @@ public class DelegateService extends AbstractAdService implements ClickReceiver 
      * Sets the maximum number of tracked campaigns per advertiser, including pending campaigns.
      */
     public void setMaxTrackedBidsPerAdvertiser(int maximum) {
-        if (maximum < 1 || maximum > MAX_TRACKED_BIDS) {
-            throw new IllegalArgumentException("Campaign limit must be between 1 and " + MAX_TRACKED_BIDS);
-        }
+        if (maximum < 0) throw new IllegalArgumentException("Negative creative limit");
         maxTrackedBidsPerAdvertiser = maximum;
     }
 
@@ -469,10 +465,7 @@ public class DelegateService extends AbstractAdService implements ClickReceiver 
                 continue;
             }
             String author = bid.getPubkey().asHex();
-            if (
-                validHistoricalBids.size() >= MAX_TRACKED_BIDS ||
-                acceptedPerAuthor.getOrDefault(author, 0) >= maxTrackedBidsPerAdvertiser
-            ) {
+            if (maxTrackedBidsPerAdvertiser > 0 && acceptedPerAuthor.getOrDefault(author, 0) >= maxTrackedBidsPerAdvertiser) {
                 logger.warning("Historical bid capacity reached; ignoring additional bid: " + bid.getId());
                 continue;
             }
@@ -1231,7 +1224,7 @@ public class DelegateService extends AbstractAdService implements ClickReceiver 
     }
 
     private boolean hasTrackingCapacity(AdBidEvent candidate) {
-        if (negotiationListeners.size() + pendingBids.size() >= MAX_TRACKED_BIDS) return false;
+        if (maxTrackedBidsPerAdvertiser == 0) return true;
         long advertiserBids = negotiationListeners
             .values()
             .stream()

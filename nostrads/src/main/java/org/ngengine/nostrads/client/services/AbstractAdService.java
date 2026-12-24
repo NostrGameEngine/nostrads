@@ -39,6 +39,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -47,7 +48,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
@@ -87,7 +87,38 @@ public abstract class AbstractAdService implements Closeable {
     private volatile boolean closed = false;
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final List<Runnable> closers = new ArrayList<>();
-    private final List<NegotiationHandler> activeNegotiations;
+    private final Set<NegotiationHandler> activeNegotiations;
+    private final Map<String, NegotiationHandler> byOffer = new ConcurrentHashMap<>();
+    private final Map<String, Set<NegotiationHandler>> byBid = new ConcurrentHashMap<>();
+    private final Map<String, Set<NegotiationHandler>> byAuthor = new ConcurrentHashMap<>();
+    private final Map<NostrPublicKey, Integer> peerCount = new HashMap<>();
+
+    private synchronized void indexOffer(NegotiationHandler handler, AdOfferEvent offer) {
+        if (!activeNegotiations.contains(handler)) return;
+        NegotiationHandler old = byOffer.putIfAbsent(offer.getId(), handler);
+        if (old != null && old != handler) throw new IllegalStateException("Duplicate active offer");
+    }
+
+    private static Set<NegotiationHandler> handlers() {
+        return Collections.newSetFromMap(new ConcurrentHashMap<>());
+    }
+
+    private static void removeIndex(Map<String, Set<NegotiationHandler>> index, String id, NegotiationHandler handler) {
+        Set<NegotiationHandler> group = index.get(id);
+        if (group != null && group.remove(handler) && group.isEmpty()) index.remove(id);
+    }
+
+    private synchronized void forget(NegotiationHandler negotiation) {
+        if (!activeNegotiations.remove(negotiation)) return;
+        negotiation.onOfferReady(null);
+        if (negotiation.getOffer() != null) byOffer.remove(negotiation.getOffer().getId(), negotiation);
+        removeIndex(byBid, negotiation.getBidEvent().getId(), negotiation);
+        removeIndex(byAuthor, negotiation.getBidEvent().getPubkey().asHex(), negotiation);
+        NostrPublicKey peer = activeCounterparties.remove(negotiation);
+        if (peer != null) peerCount.computeIfPresent(peer, (k, v) -> v <= 1 ? null : v - 1);
+        if (!(this instanceof DelegateService)) untrackCancellationTargets(negotiation.getBidEvent());
+    }
+
     private final Map<NegotiationHandler, NostrPublicKey> activeCounterparties = new ConcurrentHashMap<>();
     private final Duration negotiationAcceptanceTimeout = Duration.ofSeconds(5);
     protected static final int MAX_CANCELLATION_TOMBSTONES = 20_000;
@@ -129,7 +160,7 @@ public abstract class AbstractAdService implements Closeable {
         this.signer = signer;
         this.pool = pool;
         this.taxonomy = taxonomy;
-        this.activeNegotiations = new CopyOnWriteArrayList<>();
+        this.activeNegotiations = handlers();
         this.executor = NGEPlatform.get().newAsyncExecutor(this.getClass());
     }
 
@@ -167,8 +198,14 @@ public abstract class AbstractAdService implements Closeable {
                     logger.log(Level.WARNING, "Error closing negotiation: " + negotiation.getBidEvent().getId(), e);
                 }
             }
-            activeNegotiations.clear();
-            activeCounterparties.clear();
+            synchronized (this) {
+                activeNegotiations.clear();
+                activeCounterparties.clear();
+                byOffer.clear();
+                byBid.clear();
+                byAuthor.clear();
+                peerCount.clear();
+            }
         });
 
         NostrSubscription cancellationSub = getPool()
@@ -207,24 +244,13 @@ public abstract class AbstractAdService implements Closeable {
                     String offerId = offerTag.get(0);
 
                     NostrPublicKey author = event.getPubkey();
-                    for (NegotiationHandler negotiation : activeNegotiations) {
-                        AdOfferEvent offer = negotiation.getOffer();
-                        AdBidEvent bid = negotiation.getBidEvent();
-                        if (offer == null) continue;
-
-                        NostrPublicKey counterparty = activeCounterparties.get(negotiation);
-                        if (counterparty == null) continue;
-
-                        if (offer.getId().equals(offerId) && counterparty.equals(author)) {
-                            // if the event is already handled, skip it
-                            if (negotiation.isClosed() || negotiation.isCompleted()) {
-                                return;
-                            }
-
-                            negotiation.onEvent(event);
-                            break;
-                        }
-                    }
+                    NegotiationHandler negotiation = byOffer.get(offerId);
+                    if (
+                        negotiation != null &&
+                        author.equals(activeCounterparties.get(negotiation)) &&
+                        !negotiation.isClosed() &&
+                        !negotiation.isCompleted()
+                    ) negotiation.onEvent(event);
                 });
                 registerCloser(() -> {
                     sub.close();
@@ -492,17 +518,12 @@ public abstract class AbstractAdService implements Closeable {
         if (activeNegotiations.size() >= MAX_ACTIVE_NEGOTIATIONS) {
             throw new NegotiationCapacityException("Active negotiation capacity reached");
         }
-        long forBid = activeNegotiations
-            .stream()
-            .filter(active -> active.getBidEvent().getId().equals(negotiation.getBidEvent().getId()))
-            .count();
+        String id = negotiation.getBidEvent().getId();
+        int forBid = byBid.getOrDefault(id, Collections.emptySet()).size();
         if (forBid >= MAX_ACTIVE_NEGOTIATIONS_PER_BID) {
             throw new NegotiationCapacityException("Active negotiation capacity reached for bid");
         }
-        long forCounterparty = activeNegotiations
-            .stream()
-            .filter(active -> counterparty.equals(activeCounterparties.get(active)))
-            .count();
+        int forCounterparty = peerCount.getOrDefault(counterparty, 0);
         if (forCounterparty >= MAX_ACTIVE_NEGOTIATIONS_PER_COUNTERPARTY) {
             throw new NegotiationCapacityException("Active negotiation capacity reached for counterparty");
         }
@@ -511,20 +532,25 @@ public abstract class AbstractAdService implements Closeable {
         }
         this.activeNegotiations.add(negotiation);
         this.activeCounterparties.put(negotiation, counterparty);
+        peerCount.put(counterparty, forCounterparty + 1);
+        byBid.computeIfAbsent(id, k -> handlers()).add(negotiation);
+        byAuthor.computeIfAbsent(negotiation.getBidEvent().getPubkey().asHex(), k -> handlers()).add(negotiation);
+        try {
+            negotiation.onOfferReady(offer -> indexOffer(negotiation, offer));
+        } catch (RuntimeException failure) {
+            forget(negotiation);
+            throw failure;
+        }
     }
 
     /** Removes and closes a negotiation immediately after an admission or publish failure. */
     protected void unregisterNegotiation(NegotiationHandler negotiation) {
-        synchronized (this) {
-            activeNegotiations.remove(negotiation);
-            activeCounterparties.remove(negotiation);
-            if (!(this instanceof DelegateService)) untrackCancellationTargets(negotiation.getBidEvent());
-        }
+        forget(negotiation);
         negotiation.close();
     }
 
     protected void onAdCancelledById(@Nonnull String id, @Nonnull NostrPublicKey cancellationAuthor) {
-        for (NegotiationHandler negotiation : activeNegotiations) {
+        for (NegotiationHandler negotiation : byBid.getOrDefault(id, Collections.emptySet())) {
             if (
                 negotiation.getBidEvent().getId().equals(id) && negotiation.getBidEvent().getPubkey().equals(cancellationAuthor)
             ) {
@@ -537,7 +563,7 @@ public abstract class AbstractAdService implements Closeable {
     }
 
     protected void onAdCancelledByCoordinates(@Nonnull String coordinates, @Nonnull NostrPublicKey cancellationAuthor) {
-        for (NegotiationHandler negotiation : activeNegotiations) {
+        for (NegotiationHandler negotiation : byAuthor.getOrDefault(cancellationAuthor.asHex(), Collections.emptySet())) {
             if (
                 negotiation.getBidEvent().getCoordinates() != null &&
                 negotiation.getBidEvent().getCoordinates().coords().equals(coordinates) &&
@@ -602,9 +628,7 @@ public abstract class AbstractAdService implements Closeable {
                             negotiation.bail(AdBailEvent.Reason.EXPIRED).await();
                         }
                         if (negotiation.isClosed()) {
-                            activeNegotiations.remove(negotiation);
-                            activeCounterparties.remove(negotiation);
-                            if (!(this instanceof DelegateService)) untrackCancellationTargets(negotiation.getBidEvent());
+                            forget(negotiation);
                             continue;
                         }
                     } catch (Exception e) {
