@@ -531,6 +531,11 @@ try {
     }
     await page.locator('#submit:enabled').waitFor();
     assert.equal(await page.locator('.creative [name="description"]').first().inputValue(), 'Edited while offline');
+    assert.match(await page.locator('#publish-summary').textContent(), /^1 ready to edit/,
+        'an untouched live sibling must not be queued for replacement');
+    await page.locator('.creative').last().evaluate(card => { card.open = true; });
+    await page.locator('.creative [name="description"]').last().fill('Edited after refresh');
+    assert.match(await page.locator('#publish-summary').textContent(), /^2 ready to edit/);
     await page.locator('#campaigns-nav').click();
     await waitForCampaigns();
     assert.equal(campaigns.length, 2);

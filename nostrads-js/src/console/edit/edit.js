@@ -116,15 +116,21 @@ export function mountEditor(view, params = new URLSearchParams()) {
 
     function pausedCards() { return cards.filter(card => !card.published && card.stored?.data.paused); }
 
+    // A cached creative can become live while the user is editing its siblings.
+    // Only replace it if the user actually changed it.
+    function pendingEdit(card) {
+        return !card.published && (!card.syncedLive || card.stored || card.view.dataset.edited);
+    }
+
     function refresh() {
         let totalMsats = 0;
-        const remaining = cards.filter(card => !card.published).length;
+        const remaining = cards.filter(pendingEdit).length;
         cards.forEach((card, index) => {
             const value = key => card.field(key).value;
             const size = value('size').replace('x', '×');
             const title = value('description').trim();
             const daily = Number(value('dailyBudget'));
-            if (!whole || !card.published) totalMsats += Math.round(daily * 1000);
+            if (!whole || pendingEdit(card)) totalMsats += Math.round(daily * 1000);
             card.order = index;
             card.view.querySelector('.creative-title').textContent =
                 `Creative ${index + 1}` + (title ? ' · ' + title : '');
@@ -168,7 +174,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             : campaign && count === 1 && !whole ? 'Publish creative' : 'Save and publish';
         add.hidden = mode === 'edit';
         append.hidden = !canAppend();
-        confirmation.refresh(cards);
+        confirmation.refresh(cards.filter(pendingEdit));
     }
 
     function setBusy(value) {
@@ -186,7 +192,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const group = groupIdentity();
         try {
             const ads = await getClient();
-            for (const card of cards.filter(card => !card.published)) {
+            for (const card of cards.filter(pendingEdit)) {
                 ensureCurrent();
                 inform('Saving encrypted draft…');
                 await saveDraft(ads, group, card);
@@ -206,11 +212,11 @@ export function mountEditor(view, params = new URLSearchParams()) {
     async function pause(selected) {
         if (busy || syncing || !current() || !selected.length) return;
         showError(view, null);
-        if (cards.some(card => !card.published && card.replaces)) {
+        if (cards.some(card => pendingEdit(card) && card.replaces)) {
             showError(view, 'Finish editing the live creative before pausing this campaign.');
             return;
         }
-        if (cards.some(card => !card.published && (!card.stored || card.view.dataset.edited))) {
+        if (cards.some(card => pendingEdit(card) && (!card.stored || card.view.dataset.edited))) {
             showError(view, 'Save your changes before pausing.');
             return;
         }
@@ -219,7 +225,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         try {
             inform('Saving private copies and withdrawing active ads…');
             const targets = selected.map(card => ({
-                event:card.publishedEvent, status:'published', stored:card.stored
+                event:card.publishedEvent || card.source, status:'published', stored:card.stored
             }));
             try {
                 await pauseCreatives(await getClient(), targets, ensureCurrent);
@@ -293,6 +299,9 @@ export function mountEditor(view, params = new URLSearchParams()) {
             finally { if (current()) setBusy(false); }
         });
         const edited = () => {
+            if (card.syncedLive && !card.published && !card.view.dataset.edited) {
+                confirmation.exclude(card.source.id);
+            }
             card.view.dataset.edited = 'true';
             inform('');
             refresh();
@@ -338,7 +347,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
     async function publish(event, selectedCards) {
         event?.preventDefault();
         if (!editable || !current() || busy || syncing || submit.hidden) return;
-        const ready = cards.filter(card => !card.published && !card.stored?.data.paused);
+        const ready = cards.filter(card => pendingEdit(card) && !card.stored?.data.paused);
         const drafts = selectedCards || (ready.length ? ready : pausedCards());
         if (!drafts.length) return;
         showError(view, null);
@@ -396,7 +405,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 for (const card of cards) card.view.open = false;
                 refresh();
                 confirmation.show();
-            } else if (!cards.some(card => !card.published)) location.hash = 'campaigns';
+            } else if (!cards.some(pendingEdit)) location.hash = 'campaigns';
             else inform('Creative published. Your other drafts are unchanged.');
         } catch (error) {
             if (!current()) return;
@@ -442,7 +451,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const note = card.view.querySelector('[data-field="duplicate-note"]');
         note.textContent = 'Checking the original wallet and budget…';
         const {settings} = await paymentSettings(await getClient(), card.source);
-        if (!current() || !cards.includes(card)) return;
+        if (!current() || !cards.includes(card) || card.published || card.stored) return;
         const wallet = card.field('nwc');
         const daily = card.field('dailyBudget');
         if (settings && !wallet.value && !daily.value) {
@@ -472,6 +481,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
         for (const card of cards) {
             card.live = items.get(card.source.id).status === 'published';
             if (card.live && card.replaces) {
+                card.syncedLive = true;
+                if (!pendingEdit(card)) confirmation.restore([card.source], false);
                 const state = card.view.querySelector('.creative-state');
                 state.hidden = false;
                 state.textContent = 'Editing live ad';
