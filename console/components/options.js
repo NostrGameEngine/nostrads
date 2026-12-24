@@ -1,6 +1,6 @@
-import NostrAds from '../nostr-ads.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import { safeImageUrl } from '../ad-render.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import { getSession } from './session.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
+import NostrAds from '../nostr-ads.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { safeImageUrl } from '../ad-render.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { getSession } from './session.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
 let configRequest;
 export function getConfig() {
     if (!configRequest) {

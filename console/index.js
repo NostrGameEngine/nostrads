@@ -1,19 +1,19 @@
-import { openPreview } from './edit/preview.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import { fetchImage, safeLinkUrl } from './ad-render.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
+import { openPreview } from './edit/preview.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { fetchImage, safeLinkUrl } from './ad-render.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
 import showSettingsDialog, {
     getConfig,
     getRelays,
     getBlossomEndpoints,
     getImageOrigins,
     previewImageUrl,
-} from './components/options.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import showLogin from './components/login.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import { getAds } from './components/adstore.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import { loadCampaigns, openCampaign, pauseCreatives, invalidateCampaigns } from './components/private-campaigns.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import connectQr from './components/connect-qr.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import {loadDelegateDirectory} from './components/delegates.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
+} from './components/options.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import showLogin from './components/login.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { getAds } from './components/adstore.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { loadCampaigns, openCampaign, pauseCreatives, invalidateCampaigns } from './components/private-campaigns.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import connectQr from './components/connect-qr.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import {loadDelegateDirectory} from './components/delegates.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
 
 const workspace = document.querySelector('#workspace');
 const dialog = document.querySelector('#auth-dialog');
@@ -319,7 +319,7 @@ function withActions(row, group, items, actions, parent) {
     if (items.length === 1) {
         tools.append(actionButton('preview','Preview creative',() => actions.preview(items[0])));
     }
-    if (parent) tools.append(actionButton('edit','Edit campaign',() => openCampaign(group)));
+    if (parent) tools.append(actionButton('edit','Edit campaign',() => openCampaign(group, false, '', !actions.ready())));
     if (running.length) {
         tools.append(actionButton('pause','Pause ' + subject,() => actions.pause(running)));
     }
@@ -335,7 +335,7 @@ function withActions(row, group, items, actions, parent) {
         }));
     }
     if (!actions.ready()) {
-        for (const button of tools.querySelectorAll('button:not([data-action="preview"])')) button.disabled = true;
+        for (const button of tools.querySelectorAll('button:not([data-action="preview"]):not([data-action="edit"])')) button.disabled = true;
     }
     wrap.append(row,tools);
     return wrap;
@@ -545,8 +545,8 @@ async function renderRoute() {
         workspace.innerHTML = '<p role="status">Loading campaign editor…</p>';
         try {
             const [{ mountEditor }, response] = await Promise.all([
-                import('./edit/edit.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9'),
-                fetch(new URL('./edit/form.html?v=42f072a894b4b539e0221fada9b8b9f8116df2b9', import.meta.url)),
+                import('./edit/edit.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914'),
+                fetch(new URL('./edit/form.html?v=5534a488645d5c1f1e7c25c09fca48855aea7914', import.meta.url)),
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (epoch !== generation || getSession() !== account) return;

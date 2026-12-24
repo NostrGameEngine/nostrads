@@ -1,7 +1,7 @@
-import NostrAds from '../nostr-ads.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import {getConfig, getRelays} from './options.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import {safeLinkUrl} from '../ad-render.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import {confirmationEndpoint} from './click-confirmation.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
+import NostrAds from '../nostr-ads.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import {getConfig, getRelays} from './options.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import {safeLinkUrl} from '../ad-render.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import {confirmationEndpoint} from './click-confirmation.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,

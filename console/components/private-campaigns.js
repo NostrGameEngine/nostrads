@@ -1,7 +1,7 @@
-import {getSession, createClient} from './session.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import {getConfig, getRelays, getBlossomEndpoints} from './options.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import {newCampaignId, campaignIdentity, groupCampaigns} from './campaigns.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
-import {getAds, deleteAd} from './adstore.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
+import {getSession, createClient} from './session.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import {getConfig, getRelays, getBlossomEndpoints} from './options.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import {newCampaignId, campaignIdentity, groupCampaigns} from './campaigns.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import {getAds, deleteAd} from './adstore.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
 
 // One replaceable, self-encrypted record per creative. File fragments use independent
 // keys so a failed update can never overwrite the last complete draft.
@@ -136,8 +136,17 @@ export async function pauseCreatives(client, items, ensureCurrent) {
     return prepared;
 }
 
+async function within(promise, milliseconds) {
+    let timer;
+    try {
+        return await Promise.race([promise, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Campaign lookup timed out.')), milliseconds);
+        })]);
+    } finally { clearTimeout(timer); }
+}
+
 export async function paymentSettings(client, event) {
-    try { return {settings: await client.getCreativeSettings(event)}; }
+    try { return {settings: await within(client.getCreativeSettings(event), 10000)}; }
     catch { return {paymentError:true}; }
 }
 
@@ -217,6 +226,7 @@ async function privateList(client) {
 
 let cache;
 export function invalidateCampaigns() {
+    action = null;
     clearTimeout(cache?.expiry);
     cache = null;
 }
@@ -228,10 +238,9 @@ export async function loadCampaigns({refresh = false, onPublic} = {}) {
     const account = getSession();
     if (!account) throw new Error('Log in to manage campaigns.');
     if (!refresh && cache?.account === account && cache.until > Date.now()) return cache.promise;
-    const entry = {account, until:Date.now() + 15000};
+    const entry = {account, until:Infinity};
     invalidateCampaigns();
     cache = entry;
-    entry.expiry = setTimeout(() => { if (entry === cache) invalidateCampaigns(); }, 15000);
     entry.promise = (async () => {
         const [relays, endpoints, saved] = await Promise.all([getRelays(),getBlossomEndpoints(),getAds()]);
         if (getSession() !== account) throw new Error('Account changed.');
@@ -264,17 +273,18 @@ export async function loadCampaigns({refresh = false, onPublic} = {}) {
             changed();
         }
         try {
-            const pending = privateList(client);
+            const pending = within(privateList(client), 30000)
+                .catch(() => ({records:[], failed:true}));
             const [bids, cancellations] = await Promise.allSettled([
-                client.list(onPublic ? receive : null),
-                client.listWithdrawals(withdraw)
+                within(client.list(onPublic ? receive : null), 15000),
+                within(client.listWithdrawals(withdraw), 15000)
             ]);
             collecting = false;
             clearTimeout(timer);
             if (account !== getSession()) throw new Error('Account changed.');
             const failed = bids.status === 'rejected' || cancellations.status === 'rejected';
             for (const event of cancellations.value || []) withdraw(event);
-            const groups = snapshot(bids.value || []);
+            const groups = snapshot(bids.value || [...partial.values()]);
             if (groups.length) onPublic?.(groups);
             const {records,failed:privateFailed} = await pending;
             if (account !== getSession()) throw new Error('Account changed.');
@@ -285,17 +295,29 @@ export async function loadCampaigns({refresh = false, onPublic} = {}) {
             client.close();
         }
     })();
-    try { return await entry.promise; }
+    try {
+        const result = await entry.promise;
+        // Count cache lifetime from completion. Editor navigation must reuse an in-flight lookup.
+        if (entry === cache) {
+            entry.until = Date.now() + 15000;
+            entry.expiry = setTimeout(() => { if (entry === cache) invalidateCampaigns(); }, 15000);
+        }
+        return result;
+    }
     catch (error) { if (entry === cache) invalidateCampaigns(); throw error; }
 }
 
 let action;
-export function openCampaign(group, start = false, target = '') {
+export function openCampaign(group, start = false, target = '', provisional = false) {
     // Only the exact private revisions confirmed in the dashboard may be started.
-    action = start ? {id:group.id, account:getSession(), revisions:new Set(start.map(item => item.stored.event.id))} : null;
+    action = {id:group.id, account:getSession()};
+    if (start) action.revisions = new Set(start.map(item => item.stored.event.id));
+    // The final snapshot can replace public items with private drafts. Freeze just
+    // the public rows the advertiser actually saw and never put them in the URL.
+    if (provisional) action.snapshot = {...group, creatives:group.creatives.map(item => ({...item}))};
     location.hash = 'edit?' + new URLSearchParams({campaign:group.id, ...(target ? {focus:target} : {})});
 }
-export function takeStart(id) {
+export function takeCampaign(id) {
     const requested = action;
     action = null;
     return requested?.account === getSession() && requested.id === id ? requested : null;
