@@ -1,4 +1,4 @@
-import { getSession } from './session.js';
+import { getSession } from './session.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
 
 export const methodNames = {
     extension: 'Browser extension',

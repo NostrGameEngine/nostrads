@@ -1,4 +1,4 @@
-import {safeLinkUrl} from '../ad-render.js';
+import {safeLinkUrl} from '../ad-render.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
 
 export function confirmationEndpoint(profile) {
     const capability = profile?.['nostrads:click_confirmation'];
@@ -212,11 +212,11 @@ async function confirmNostrAdsClick_${suffix}(offer) {
 }
 
 // Each creative owns its own marker, delegate and secret. Only the marker is public.
-export function setupClickConfirmation(view, lifecycle, delegates, existingEvent) {
+export function setupClickConfirmation(view, lifecycle, delegates, existingEvent, savedMarker) {
     const toggle = view.querySelector('[data-field="click-confirmation"]');
     const status = view.querySelector('[data-field="click-confirmation-status"]');
     const landing = view.querySelector('[name="link"]');
-    const marker = randomId();
+    let marker = /^[0-9a-f]{64}$/.test(savedMarker || '') ? savedMarker : randomId();
     let published = existingEvent;
     let endpoint;
     let secret;
@@ -263,6 +263,8 @@ export function setupClickConfirmation(view, lifecycle, delegates, existingEvent
     update();
     return {
         validate,
+        get marker() { return marker; },
+        duplicate() { marker = randomId(); secret = null; },
         get enabled() { return toggle.checked; },
         get drafting() { return !published && toggle.checked; },
         get draftLink() {
@@ -454,6 +456,7 @@ export function setupCampaignConfirmation(form, loadSecret, lookupEndpoint) {
     return {
         refresh,
         loading() { loading = true; },
+        exclude(id) { entries.delete(id); updateOptions(); },
         include(event) {
             add({event});
             updateOptions();

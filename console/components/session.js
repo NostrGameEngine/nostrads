@@ -1,4 +1,4 @@
-import NostrAds from '../nostr-ads.js';
+import NostrAds from '../nostr-ads.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
 
 let current = null;
 let pending = null;

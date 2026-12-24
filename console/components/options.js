@@ -1,6 +1,6 @@
-import NostrAds from '../nostr-ads.js';
-import { safeImageUrl } from '../ad-render.js';
-import { getSession } from './session.js';
+import NostrAds from '../nostr-ads.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
+import { safeImageUrl } from '../ad-render.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
+import { getSession } from './session.js?v=42f072a894b4b539e0221fada9b8b9f8116df2b9';
 let configRequest;
 export function getConfig() {
     if (!configRequest) {

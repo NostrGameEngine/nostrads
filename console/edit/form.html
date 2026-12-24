@@ -6,6 +6,7 @@
     </div>
     <div class="creative-toolbar">
         <h2>Creatives <span id="creative-count"></span></h2>
+        <button type="button" id="toggle-campaign" class="secondary" hidden>Pause campaign</button>
         <button type="button" id="add-creative" class="secondary" hidden>＋ Add creative</button>
     </div>
     <div id="creative-list"></div>
@@ -51,12 +52,14 @@
             </div>
         </details>
     </section>
+    <p id="campaign-action-status" role="status" hidden></p>
     <div id="error" role="alert"></div>
     <div class="editor-actions">
         <div id="publish-summary" role="status"></div>
         <div class="editor-action-buttons">
             <button type="button" class="secondary" id="append-creative" hidden>＋ Add creative</button>
-            <button type="submit" id="submit" hidden>Publish campaign</button>
+            <button type="button" class="secondary" id="save-campaign" hidden>Save</button>
+            <button type="submit" id="submit" hidden>Save and publish</button>
             <button type="button" class="secondary" id="clone" hidden>Edit creative</button>
             <button type="button" id="cancel" hidden>Stop creative</button>
             <button type="button" id="delete" hidden>Remove saved copy</button>
@@ -70,7 +73,8 @@
                 <span class="creative-state" hidden>Published</span>
             </summary>
             <div class="creative-tools">
-                <button type="button" class="secondary" data-field="open-preview">Preview ad</button>
+                <button type="button" class="secondary edit-creative" hidden>Edit creative</button>
+                <button type="button" class="secondary toggle-creative" hidden>Pause</button>
                 <button type="button" class="secondary duplicate-creative">Duplicate creative</button>
                 <button type="button" class="text-button remove-creative" hidden>Remove creative</button>
             </div>
@@ -152,6 +156,14 @@
                         />
                         <label for="languages"><span>Ad languages</span><small>Select the languages used in your ad.</small></label>
                         <select alias="l" name="languages" multiple></select>
+                        <div class="ad-preview">
+                            <div class="preview-heading">
+                                <strong>Ad preview</strong>
+                                <button type="button" class="text-button" data-field="open-preview">Expand</button>
+                            </div>
+                            <div data-field="previewContainer"><div data-field="preview" class="nostr-ddspace"></div></div>
+                            <small data-field="preview-status" role="status"></small>
+                        </div>
                     </div>
                 </section>
                 <section class="editor-panel">
@@ -261,7 +273,7 @@
                         <h2>Ad preview</h2>
                         <button type="button" class="text-button" aria-label="Close ad preview">✕</button>
                     </div>
-                    <div data-field="previewContainer"><div data-field="preview" class="nostr-ddspace"></div></div>
+                    <div class="expanded-preview"></div>
                 </dialog>
             </div>
         </details>
