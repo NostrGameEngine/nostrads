@@ -51,6 +51,7 @@ const methods = [], published = [], campaigns = [];
 const cancelled = new Set();
 const withdrawals = new Map();
 let staleBids = false;
+let bidGate;
 const privateEvents = new Map();
 let rejectPrivate = false;
 const now = Math.floor(Date.now() / 1000);
@@ -78,7 +79,7 @@ try {
                 pending.delete(requestId);
             }
         };
-        socket.onMessage(message => {
+        socket.onMessage(async message => {
             const [type, value, filter] = JSON.parse(String(message));
             if (type === 'REQ') {
                 subscriptions.set(value, filter);
@@ -107,6 +108,7 @@ try {
                             (!filter['#d'] || filter['#d'].includes(event.tags[0][1]))) socket.send(JSON.stringify(['EVENT',value,event]));
                     }
                 } else if (filter.kinds?.includes(30100)) {
+                    if (bidGate) await bidGate;
                     for (const event of campaigns) {
                         if ((staleBids || !cancelled.has(event.id)) && filter.authors?.includes(event.pubkey)) {
                             socket.send(JSON.stringify(['EVENT',value,event]));
@@ -505,9 +507,24 @@ try {
     await page.locator('#payloadText').fill('New arrival');
     await page.locator('[name="dailyBudget"]').fill('25');
     await page.locator('[name="bid"]').fill('2');
-    await page.locator('#submit').click();
-    await page.locator('#campaign-list').waitFor();
-    await page.locator('.campaign-toggle').waitFor();
+    // Cached rows can appear before the relay confirms either bid. Hold the
+    // response to check both states without depending on runner speed.
+    const waitForCampaigns = () => page.waitForFunction(() =>
+        !document.querySelector('#logout').hidden && document.querySelector('#refresh:enabled') &&
+        document.querySelector('#console-status')?.textContent.includes('Last updated'));
+    let releaseBids;
+    bidGate = new Promise(resolve => { releaseBids = resolve; });
+    try {
+        await page.locator('#submit').click();
+        await page.locator('.campaign-toggle').waitFor({timeout:4000});
+        assert.equal(await page.locator('#published-count').textContent(), '0');
+        assert(await page.locator('#refresh').isDisabled());
+        assert(await page.getByRole('button',{name:'Edit campaign'}).isDisabled());
+    } finally {
+        bidGate = null;
+        releaseBids();
+    }
+    await waitForCampaigns();
     assert.equal(campaigns.length, 2);
     const variant = campaigns[1];
     assert(verifyEvent(variant));
@@ -529,6 +546,7 @@ try {
         const {login} = await import('/src/console/components/session.js');
         await login('nsec', secret, '', [], () => {});
     }, hex(key(1)));
+    await waitForCampaigns();
     await page.locator('.campaign-toggle').click();
     assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
     assert.equal(await page.locator('#saved-count').textContent(), '0');
@@ -571,7 +589,7 @@ try {
     await squareText.fill('Updated text');
     await editableSquare.locator('[name="dailyBudget"]').fill('25');
     await page.locator('#submit').click();
-    await page.locator('#campaign-list').waitFor();
+    await waitForCampaigns();
     assert.equal(campaigns.length, 3);
     assert.deepEqual(campaigns[2].tags.find(tag => tag[0] === 'campaign'), campaignTag);
     assert.deepEqual([...cancelled], [variant.id], 'editing should only cancel the previous version of this creative');
@@ -958,8 +976,7 @@ try {
             const {login}=await import('/src/console/components/session.js');
             await login('nsec',key,'',[],()=>{});
         }, hex(key(1)));
-        await page.waitForFunction(()=>!document.querySelector('#logout').hidden && !document.querySelector('#refresh')?.disabled
-            && document.querySelector('#console-status')?.textContent.includes('Last updated'));
+        await waitForCampaigns();
     };
     const groupRow = page.locator('.campaign-line').filter({has:page.locator('.campaign-toggle .campaign-name',{hasText:'Three images'})});
     await cleanLogin();

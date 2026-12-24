@@ -169,6 +169,7 @@ try {
     await page.locator('#format-filter').selectOption('all');
     includeSibling = true;
     await page.locator('#refresh').click();
+    await page.locator('#refresh:enabled').waitFor();
     await page.locator('.campaign-toggle').click();
     assert.equal(await page.locator('#campaign-count').textContent(), '2', 'unrelated ads with the same description merged');
     assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
