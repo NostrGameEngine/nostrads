@@ -31,52 +31,34 @@
 
 package org.ngengine.nostrads;
 
-import java.io.BufferedInputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.logging.Logger;
 import org.ngengine.bolt11.Bolt11NetworkType;
-import org.ngengine.lnurl.LnAddress;
-import org.ngengine.nostr4j.NostrRelay;
 import org.ngengine.nostr4j.keypair.NostrKeyPair;
 import org.ngengine.nostr4j.keypair.NostrPrivateKey;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
-import org.ngengine.nostr4j.nip01.Nip01;
-import org.ngengine.nostr4j.nip01.Nip01UserMetadata;
 import org.ngengine.nostr4j.signer.NostrKeyPairSigner;
-import org.ngengine.nostrads.client.negotiation.DelegateNegotiationHandler;
-import org.ngengine.nostrads.client.services.PenaltyStorage;
-import org.ngengine.nostrads.client.services.delegate.DelegateService;
-import org.ngengine.nostrads.client.services.delegate.Tracker;
 import org.ngengine.nostrads.client.services.display.ModerationLabels;
+import org.ngengine.nostrads.delegate.*;
+import org.ngengine.nostrads.delegate.storage.sqlite.*;
 import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.AdProfileMetadata;
-import org.ngengine.nostrads.protocol.negotiation.AdOfferEvent;
-import org.ngengine.nostrads.protocol.types.AdTaxonomy;
 import org.ngengine.nostrads.security.VerifiedNostrPool;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
-import org.ngengine.platform.NGEUtils;
 import org.ngengine.platform.VStore;
 import org.ngengine.saferalloc.SaferAlloc;
 
 public class DelegateServer {
 
-    private Logger logger = Logger.getLogger(DelegateServer.class.getName());
     private static final Map<String, Object> config = new HashMap<>();
 
     private static final List<String> DEFAULT_RELAYS = List.of(
@@ -95,7 +77,7 @@ public class DelegateServer {
             throw new IllegalArgumentException("Key file must be a small regular file");
         }
         try {
-            var permissions = Files.getPosixFilePermissions(path);
+            java.util.Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(path);
             if (
                 permissions.contains(PosixFilePermission.GROUP_READ) ||
                 permissions.contains(PosixFilePermission.GROUP_WRITE) ||
@@ -114,216 +96,72 @@ public class DelegateServer {
 
     @SuppressWarnings("unchecked")
     private static void load() throws Exception {
-        String name = (String) config.getOrDefault("name", "Nostr Ads Delegate");
-        String id = (String) config.get("id");
-
-        VStore penaltyStore = NGEPlatform.get().getDataStore("nostrads-delegate-" + name, "penalty");
-        VStore trackerStore = NGEPlatform.get().getDataStore("nostrads-delegate-" + name, "tracker");
-        VStore cancellationStore = NGEPlatform.get().getDataStore("nostrads-delegate-" + name, "cancellations");
-        String key = (String) config.getOrDefault("key", null);
-        List<String> relays = (List<String>) config.getOrDefault("relays", DEFAULT_RELAYS);
-        List<String> biddersBlacklist = (List<String>) config.computeIfAbsent("biddersBlacklist", r -> null);
-        List<String> biddersWhitelist = (List<String>) config.computeIfAbsent("biddersWhitelist", r -> null);
-        List<String> offerersBlacklist = (List<String>) config.computeIfAbsent("offerersBlacklist", r -> null);
-        List<String> offerersWhitelist = (List<String>) config.computeIfAbsent("offerersWhitelist", r -> null);
-
-        if (key == null) {
-            VStore keyStore = NGEPlatform.get().getDataStore("nostrads-delegate-" + name, "key");
-            try {
-                if (keyStore.exists("key").await()) {
-                    byte[] keyBytes = keyStore.readFully("key").await();
-                    key = new String(keyBytes, StandardCharsets.UTF_8);
-                }
-            } catch (Exception e) {
-                System.err.println("Failed to load key from store: " + e.getMessage());
-            }
-            if (key == null || key.isEmpty()) {
-                key = NostrPrivateKey.generate().asHex();
-                try {
-                    keyStore.writeFully("key", key.getBytes(StandardCharsets.UTF_8)).await();
-                } catch (Exception e) {
-                    System.err.println("Failed to save key to store: " + e.getMessage());
-                }
-            }
-        }
-
-        NostrKeyPair keyPair = new NostrKeyPair(NostrPrivateKey.fromHex(key));
-
-        Function<AdBidEvent, AsyncTask<Boolean>> filterBids = bid -> {
-            if (biddersBlacklist != null && biddersBlacklist.contains(bid.getPubkey().asHex())) {
-                return NGEPlatform
-                    .get()
-                    .wrapPromise((res, rej) -> {
-                        res.accept(false);
-                    });
-            }
-            if (biddersWhitelist != null && !biddersWhitelist.contains(bid.getPubkey().asHex())) {
-                return NGEPlatform
-                    .get()
-                    .wrapPromise((res, rej) -> {
-                        res.accept(false);
-                    });
-            }
-            return NGEPlatform
-                .get()
-                .wrapPromise((res, rej) -> {
-                    res.accept(true);
-                });
-        };
-
-        VerifiedNostrPool pool = new VerifiedNostrPool();
-        Function<AdBidEvent, AsyncTask<Boolean>> moderation = moderationFilter(
-            pool,
-            (String) config.get("moderatorKey"),
-            (List<String>) config.get("moderatorRules")
-        );
-        BiFunction<DelegateNegotiationHandler, AdOfferEvent, AsyncTask<Boolean>> filterOffers = (negotiation, offer) -> {
-            if (offerersBlacklist != null && offerersBlacklist.contains(offer.getPubkey().asHex())) {
-                return NGEPlatform
-                    .get()
-                    .wrapPromise((res, rej) -> {
-                        res.accept(false);
-                    });
-            }
-            if (offerersWhitelist != null && !offerersWhitelist.contains(offer.getPubkey().asHex())) {
-                return NGEPlatform
-                    .get()
-                    .wrapPromise((res, rej) -> {
-                        res.accept(false);
-                    });
-            }
-            // Labels can arrive after the bid. Recheck before each acceptance.
-            return moderation.apply(negotiation.getBidEvent());
-        };
-
+        String name = "nostrads-delegate-" + config.getOrDefault("name", "Nostr Ads Delegate");
+        Settings settings = Settings.from(config);
+        List<String> relays = ((List<String>) config.getOrDefault("relays", DEFAULT_RELAYS)).stream().distinct().toList();
+        if (relays.isEmpty() || relays.size() > 64) throw new IllegalArgumentException("Expected 1 to 64 relay URLs");
         for (String relay : relays) {
-            System.out.println("Connecting to relay: " + relay);
-            pool.connectRelay(new NostrRelay(relay));
+            java.net.URI uri = java.net.URI.create(relay);
+            if (
+                !List.of("ws", "wss").contains(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
+            ) throw new IllegalArgumentException("Invalid relay");
         }
-
-        System.out.println("Connected to relays: " + pool.getRelays().size());
-
-        AdTaxonomy taxonomy = new AdTaxonomy();
-
-        String confirmationUrl = (String) config.get("confirmationUrl");
-        if (confirmationUrl != null) AdProfileMetadata.confirmationEndpoint(confirmationUrl);
-        Tracker tracker = new Tracker(trackerStore);
-        DelegateService service = new DelegateService(
-            pool,
-            new NostrKeyPairSigner(keyPair),
-            taxonomy,
-            filterOffers,
-            filterBids,
-            new PenaltyStorage(penaltyStore),
-            tracker
+        if (config.containsKey("confirmationUrl")) AdProfileMetadata.confirmationEndpoint(
+            (String) config.get("confirmationUrl")
         );
-        service.setClickConfirmationStore(
-            NGEPlatform.get().getDataStore("nostrads-delegate-" + name, "clicks"),
-            confirmationUrl != null
+        boolean migrate = config.containsKey("migrate"), dry = config.containsKey("dry");
+        if (dry && !migrate) throw new IllegalArgumentException("--dry-run requires --migrate-vstore");
+        boolean existing = !Files.notExists(settings.database(), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+        LegacyMigration legacy = migrate || !existing ? new LegacyMigration(name) : null;
+        if (!migrate && !existing && legacy.present()) throw new IllegalStateException(
+            "Existing VStore requires --migrate-vstore"
         );
-        ClickConfirmationApi confirmationApi = confirmationUrl == null
-            ? null
-            : new ClickConfirmationApi(
-                service,
-                new InetSocketAddress(
-                    (String) config.getOrDefault("confirmationBind", "127.0.0.1"),
-                    (Integer) config.getOrDefault("confirmationPort", 8090)
-                )
-            );
-        Runtime
-            .getRuntime()
-            .addShutdownHook(
-                new Thread(
-                    () -> {
-                        if (confirmationApi != null) confirmationApi.close();
-                        service.close();
-                        tracker.close();
-                        pool.close();
-                    },
-                    "nostrads-delegate-shutdown"
-                )
-            );
-        service.setInvoiceNetwork(
-            Bolt11NetworkType.valueOf(((String) config.getOrDefault("invoiceNetwork", "MAINNET")).toUpperCase())
+        String key = (String) config.remove("key");
+        if (migrate && key != null && !config.containsKey("expectedPubkey")) throw new IllegalArgumentException(
+            "Supply --expected-pubkey to verify the identity of the source volume"
         );
-        service.setMaxTrackedBidsPerAdvertiser((Integer) config.getOrDefault("maxCampaignsPerAdvertiser", 8));
-        service.setCancellationStore(cancellationStore);
-        service.setMaxRoutingFeeMsats(NGEUtils.safeLong(config.getOrDefault("maxRoutingFeeMsats", 10000L)));
-        String collectorLnAddress = (String) config.getOrDefault("feeCollectorLnAddress", null);
-        service.setFee(
-            NGEUtils.safeLong(config.getOrDefault("minFeeMsats", 0L)),
-            NGEUtils.safeDouble(config.getOrDefault("percentFee", 0.01)),
-            NGEUtils.safeLong(config.getOrDefault("maxFeeMsats", 10000L)),
-            collectorLnAddress == null ? null : new LnAddress(collectorLnAddress)
-        );
-
-        if (confirmationApi != null) confirmationApi.start();
-
-        Nip01UserMetadata userMetadata = null;
-        try {
-            System.out.println("Fetching user metadata for " + keyPair.getPublicKey().asBech32());
-            userMetadata = Nip01.fetch(pool, keyPair.getPublicKey()).await();
-            if (userMetadata == null) throw new IllegalStateException("Not set");
-        } catch (Exception e) {
-            System.err.println("Failed to get user metadata: " + e.getMessage());
+        if (key == null) {
+            VStore store = NGEPlatform.get().getDataStore(name, "key");
+            if (!store.exists("key").await()) {
+                if (existing || migrate || config.containsKey("expectedPubkey")) throw new IllegalStateException(
+                    "Existing instance needs its original key"
+                );
+                store.createIfAbsent("key", NostrPrivateKey.generate().asHex().getBytes(StandardCharsets.UTF_8)).await();
+            }
+            key = new String(store.readFully("key").await(), StandardCharsets.UTF_8).trim();
         }
-
-        if (userMetadata == null) userMetadata = new Nip01UserMetadata();
-        String displayName = (String) config.getOrDefault("displayName", name);
-        userMetadata.setName(displayName);
-        userMetadata.setDisplayName(displayName);
-        userMetadata.setAbout(
-            (String) config.getOrDefault("about", "Manages NIP-AD campaign placements and Lightning payouts for advertisers.")
-        );
-        userMetadata.setWebsite((String) config.getOrDefault("website", "https://nostr-ads.ngengine.org"));
-        if (config.containsKey("picture")) userMetadata.setPicture((String) config.get("picture"));
-        userMetadata.metadata.put(
-            AdProfileMetadata.FEES,
-            collectorLnAddress == null
-                ? AdProfileMetadata.fees(0, 0, 0)
-                : AdProfileMetadata.fees(
-                    NGEUtils.safeLong(config.getOrDefault("minFeeMsats", 0L)),
-                    NGEUtils.safeDouble(config.getOrDefault("percentFee", 0.01)),
-                    NGEUtils.safeLong(config.getOrDefault("maxFeeMsats", 10000L))
-                )
-        );
-
-        userMetadata.metadata.remove(AdProfileMetadata.CLICK_CONFIRMATION);
-        if (confirmationUrl != null) {
-            userMetadata.metadata.put(AdProfileMetadata.CLICK_CONFIRMATION, Map.of("url", confirmationUrl));
+        NostrKeyPairSigner signer = new NostrKeyPairSigner(new NostrKeyPair(NostrPrivateKey.fromHex(key)));
+        String owner = signer.getPublicKey().await().asHex();
+        if (
+            config.containsKey("expectedPubkey") && !owner.equals(config.get("expectedPubkey"))
+        ) throw new IllegalArgumentException("Unexpected delegate identity");
+        if (migrate) {
+            legacy.migrate(settings, signer, config, dry);
+            return;
         }
-
-        try {
-            var profileEvent = new NostrKeyPairSigner(keyPair).sign(AdProfileMetadata.delegateEvent(userMetadata)).await();
-            for (var acknowledgement : pool.publish(profileEvent).await()) acknowledgement.await().get();
-            System.out.println("Published delegate profile: " + profileEvent.getId());
-        } catch (Exception e) {
-            System.err.println("Failed to update user metadata: " + e.getMessage());
+        try (Database db = new Database(settings.database(), owner)) {
+            db.verify();
+            try (DelegateRuntime runtime = new DelegateRuntime(db, settings, config, signer, relays)) {
+                Runtime
+                    .getRuntime()
+                    .addShutdownHook(
+                        new Thread(
+                            () -> {
+                                try {
+                                    runtime.close();
+                                } catch (Exception failure) {
+                                    System.err.println("Shutdown incomplete");
+                                }
+                            },
+                            "nostrads-delegate-shutdown"
+                        )
+                    );
+                runtime.run(config);
+            }
         }
-
-        System.out.println("Starting delegate service...");
-        System.out.println("");
-        System.out.println("Pubkey: " + keyPair.getPublicKey().asHex());
-        System.out.println(
-            "Fee: " +
-            config.getOrDefault("percentFee", 0) +
-            "% (min " +
-            config.getOrDefault("minFeeMsats", 0L) +
-            " msats, max " +
-            config.getOrDefault("maxFeeMsats", 10000L) +
-            " msats)"
-        );
-        if (collectorLnAddress != null) {
-            System.out.println("Fee collector: " + collectorLnAddress);
-        } else {
-            System.out.println("Fees are disabled, no fee collector set.");
-        }
-        System.out.println("");
-        System.out.println("Connecting to relays: " + String.join(", ", relays));
-        service.listen(Instant.now().minus(3650, ChronoUnit.DAYS)).await();
     }
 
-    static Function<AdBidEvent, AsyncTask<Boolean>> moderationFilter(
+    public static Function<AdBidEvent, AsyncTask<Boolean>> moderationFilter(
         VerifiedNostrPool pool,
         String moderator,
         List<String> rules
@@ -381,10 +219,7 @@ public class DelegateServer {
             }
         }
 
-        String mergedArgs[] = new String[args.length + envArgs.size()];
-        System.arraycopy(args, 0, mergedArgs, 0, args.length);
-        System.arraycopy(envArgs.toArray(new String[0]), 0, mergedArgs, args.length, envArgs.size());
-        return mergedArgs;
+        return envArgs.toArray(String[]::new);
     }
 
     public static void main(String[] args) throws Exception {
@@ -415,7 +250,13 @@ public class DelegateServer {
         }
         config.put("id", id);
 
-        args = processEnvironmentVariables(args, id);
+        String confirmation = System.getenv("NOSTRADS_CONFIRMATION_URL");
+        if (confirmation != null && !confirmation.isBlank()) config.put("confirmationUrl", confirmation);
+        String[] env = processEnvironmentVariables(args, id);
+        parse(env);
+        for (int i = 0; i < args.length; i++) if ("--config".equals(args[i])) {
+            config.putAll(NGEPlatform.get().fromJSON(Files.readString(Path.of(args[++i])), Map.class));
+        }
 
         boolean isTestMode = System.getenv().get("NOSTRADS_DELEGATE_" + envName(id) + "_TEST_MODE") != null;
         isTestMode = isTestMode || java.util.Arrays.asList(args).contains("--test");
@@ -439,9 +280,26 @@ public class DelegateServer {
             args = devArgs.toArray(new String[0]);
         }
 
+        parse(args);
+        load();
+    }
+
+    private static void parse(String[] args) throws Exception {
+        java.util.Set<String> replaced = new java.util.HashSet<>();
         for (int i = 0; i < args.length; i++) {
             String type = args[i];
             try {
+                String list =
+                    switch (type) {
+                        case "--relay" -> "relays";
+                        case "--moderator-rule" -> "moderatorRules";
+                        case "--allowBidder" -> "biddersWhitelist";
+                        case "--allowOfferer" -> "offerersWhitelist";
+                        case "--disallowBidder" -> "biddersBlacklist";
+                        case "--disallowOfferer" -> "offerersBlacklist";
+                        default -> null;
+                    };
+                if (list != null && replaced.add(list)) config.remove(list);
                 switch (type) {
                     case "--name":
                         {
@@ -473,14 +331,45 @@ public class DelegateServer {
                         config.put("confirmationPort", port);
                         break;
                     case "--max-campaigns-per-advertiser":
-                        {
-                            int maximum = Integer.parseInt(args[++i]);
-                            if (maximum < 1 || maximum > 64) {
-                                throw new IllegalArgumentException("Campaign limit must be between 1 and 64");
-                            }
-                            config.put("maxCampaignsPerAdvertiser", maximum);
-                            break;
-                        }
+                    case "--max-creatives":
+                    case "--max-creatives-per-advertiser":
+                    case "--max-concurrent-negotiations":
+                    case "--max-concurrent-negotiations-per-viewer":
+                    case "--max-concurrent-negotiations-per-creative":
+                    case "--max-queued-negotiations":
+                    case "--max-queued-negotiations-per-viewer":
+                    case "--max-queue-wait-ms":
+                    case "--profile-cache-entries":
+                    case "--profile-cache-ttl-seconds":
+                    case "--max-waiting-offers":
+                    case "--min-free-bytes":
+                        config.put(optionName(type), Long.parseLong(args[++i]));
+                        break;
+                    case "--database-path":
+                    case "--expected-pubkey":
+                        config.put(optionName(type), args[++i]);
+                        break;
+                    case "--discovery-enabled":
+                    case "--hide-when-full":
+                    case "--metrics-enabled":
+                        String flag = args[++i];
+                        if (!flag.equals("true") && !flag.equals("false")) throw new IllegalArgumentException(
+                            "Expected boolean"
+                        );
+                        config.put(optionName(type), Boolean.valueOf(flag));
+                        break;
+                    case "--migrate-vstore":
+                        config.put("migrate", true);
+                        break;
+                    case "--dry-run":
+                        config.put("dry", true);
+                        break;
+                    case "--test":
+                        break;
+                    case "--test-mode":
+                    case "--id":
+                        i++;
+                        break;
                     case "--moderator-key":
                         config.put("moderatorKey", args[++i]);
                         break;
@@ -583,26 +472,19 @@ public class DelegateServer {
                             break;
                         }
                     case "--config":
-                        {
-                            String configFile = args[++i];
-                            try {
-                                try (
-                                    BufferedInputStream fis = new BufferedInputStream(new FileInputStream(new File(configFile)))
-                                ) {
-                                    String data = new String(fis.readAllBytes(), StandardCharsets.UTF_8);
-                                    Map<String, Object> loadedConfig = NGEPlatform.get().fromJSON(data, Map.class);
-                                    config.putAll(loadedConfig);
-                                }
-                            } catch (Exception e) {
-                                System.err.println("Failed to load config from " + configFile + ": " + e.getMessage());
-                                System.exit(1);
-                            }
-                            break;
-                        }
+                        i++;
+                        break;
                     case "--help":
                         {
                             System.out.println("Usage: java -jar nostrads-delegate.jar [options]");
                             System.out.println("Options:");
+                            System.out.println("  --database-path <file>       SQLite ledger on a private local volume");
+                            System.out.println(
+                                "  --migrate-vstore [--dry-run] Import the stopped instance without connecting to relays"
+                            );
+                            System.out.println("  --expected-pubkey <hex>      Require this delegate identity");
+                            System.out.println("  --max-creatives <n>          Global limit (0 disables quota)");
+                            System.out.println("  --max-creatives-per-advertiser <n> Per advertiser limit (0 disables quota)");
                             System.out.println("  --moderator-key <key>        Trusted label signer (npub or hex)");
                             System.out.println("  --moderator-rule <ns=value>  Allowed label (repeatable)");
                             System.out.println("  --relay <url>                Add a relay URL to connect to");
@@ -634,7 +516,10 @@ public class DelegateServer {
                             );
                             System.out.println("  --help                       Show this help message");
                             System.out.println("  --test                       Run in test mode (preconfigured for testing)");
-                            System.out.println("  --verify-runtime             Verify the native safe allocator and exit");
+                            System.out.println("  --verify-runtime             Test native libraries and SQLite offline");
+                            System.out.println(
+                                "  --verify-storage             Verify an offline probe database under APP_DATA_DIR"
+                            );
                             System.exit(0);
                             break;
                         }
@@ -648,7 +533,8 @@ public class DelegateServer {
                         ) {
                             db.verify();
                         }
-                        return;
+                        System.exit(0);
+                        break;
                     case "--verify-runtime":
                         {
                             verifyRuntime();
@@ -656,13 +542,21 @@ public class DelegateServer {
                             break;
                         }
                     default:
+                        throw new IllegalArgumentException("Unknown option");
                 }
-            } catch (Exception e) {
-                System.err.println("Error processing argument " + args[i]);
-                System.exit(1);
+            } catch (Exception error) {
+                throw new IllegalArgumentException("Invalid delegate option at argument " + i);
             }
         }
-        load();
+    }
+
+    private static String optionName(String flag) {
+        String[] parts = flag.substring(2).split("-");
+        StringBuilder key = new StringBuilder(parts[0]);
+        for (int i = 1; i < parts.length; i++) key
+            .append(Character.toUpperCase(parts[i].charAt(0)))
+            .append(parts[i].substring(1));
+        return key.toString();
     }
 
     static void verifyRuntime() throws Exception {
