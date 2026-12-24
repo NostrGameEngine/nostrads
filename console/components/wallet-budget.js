@@ -2,6 +2,32 @@ import NostrAds from '../nostr-ads.js';
 import {getConfig} from './options.js';
 
 const day = 86400000;
+// NIP-AD measures lifetime in days, including leap days.
+const maxDays = 3650;
+
+export function setupEndDate(view) {
+    const input = view.querySelector('[name="expire_at"]');
+    const hint = view.querySelector('[data-field="expiry-hint"]');
+    const button = view.querySelector('[data-field="max-expiry"]');
+    function updateBounds() {
+        const now = Date.now();
+        const date = days => new Date(now + days * day).toISOString().slice(0, 10);
+        input.min = date(1);
+        input.max = date(maxDays);
+        hint.textContent = `Stops at 00:00 UTC. Latest date: ${input.max} (3,650 days).`;
+        input.setCustomValidity(input.validity.rangeOverflow ? `Choose an end date on or before ${input.max}.`
+            : input.validity.rangeUnderflow ? `Choose an end date on or after ${input.min}.` : '');
+    }
+    input.addEventListener('focus', updateBounds);
+    input.addEventListener('input', updateBounds);
+    button.addEventListener('click', () => {
+        updateBounds();
+        input.value = input.max;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    updateBounds();
+}
+
 const sats = msats => new Intl.NumberFormat('en-US', {maximumFractionDigits: 3}).format(msats / 1000);
 
 export function campaignBudget(dailySats, endDate, now = Date.now()) {
@@ -10,6 +36,7 @@ export function campaignBudget(dailySats, endDate, now = Date.now()) {
     if (!Number.isSafeInteger(dailyMsats) || dailyMsats <= 0 || !Number.isFinite(end) || end <= now) return null;
     // Date inputs use UTC midnight, matching the campaign expiration sent by the editor.
     const days = Math.ceil((end - now) / day);
+    if (days > maxDays) return null;
     const totalMsats = dailyMsats * days;
     return Number.isSafeInteger(totalMsats) ? {dailyMsats, days, totalMsats, end} : null;
 }
@@ -46,7 +73,9 @@ export async function setupWalletBudget(view, lifecycle) {
         const policy = JSON.stringify([input.value, daily.value, endDate.value, target?.days]);
         if (policy !== confirmationPolicy) { confirm.checked = false; confirmationPolicy = policy; }
         if (!budget) { state = 'checking'; status.textContent = 'Checking the wallet’s spending limit…'; return; }
-        const budgetPolicy = JSON.stringify([budget.status, budget.totalMsats, budget.usedMsats, budget.period, budget.renewsAt]);
+        const recurring = budget.period && budget.period !== 'never';
+        const allowance = recurring ? budget.totalMsats : Math.max(0, budget.totalMsats - budget.usedMsats);
+        const budgetPolicy = JSON.stringify([budget.status, budget.period, allowance]);
         if (budgetPolicy !== confirmationBudget) { confirm.checked = false; confirmationBudget = budgetPolicy; }
         const summary = target
             ? `Creative budget: ${sats(target.dailyMsats)} sats × ${target.days} day${target.days === 1 ? '' : 's'} = ${sats(target.totalMsats)} sats.`
@@ -64,24 +93,18 @@ export async function setupWalletBudget(view, lifecycle) {
             return;
         }
         if (!target) { state = 'missing-dates'; status.textContent = summary; return; }
-        const remaining = Math.max(0, budget.totalMsats - budget.usedMsats);
-        if (budget.period !== 'never' && budget.renewsAt * 1000 < target.end) {
-            state = 'unverified';
-            status.textContent = summary;
-            warning.hidden = false;
-            detail.textContent = `The wallet’s ${budget.period} limit renews before this creative ends. Check the allowance for each period in your wallet.`;
-            return;
-        }
-        if (remaining > target.totalMsats) {
+        // A recurring limit resets in full. A one-time limit can only spend what remains.
+        const limit = recurring ? `${budget.period} wallet limit` : 'remaining wallet allowance';
+        if (allowance > target.totalMsats) {
             state = 'unverified';
             warning.hidden = false;
             status.textContent = summary;
-            detail.textContent = `The wallet allows ${sats(remaining)} sats, more than this creative’s budget. Reduce the wallet limit to restrict your exposure.`;
+            detail.textContent = `Your ${limit} is ${sats(allowance)} sats, more than this creative’s budget. Reduce the limit in your wallet to restrict your exposure.`;
             return;
         }
         state = 'matched';
         status.dataset.state = 'success';
-        status.textContent = `${summary} Wallet spending allowance is within this creative’s budget.`;
+        status.textContent = `${summary} Your ${limit} is ${sats(allowance)} sats.`;
     }
     function validConnection(connection) {
         try {
@@ -147,7 +170,7 @@ export async function setupWalletBudget(view, lifecycle) {
                 throw new Error('The wallet or campaign budget changed. Review it and publish again.');
             }
             if (state === 'invalid') throw new Error('Enter a valid Nostr Wallet Connect URL.');
-            if (!expected()) throw new Error('Choose a daily budget and a future end date.');
+            if (!expected()) throw new Error('Choose a daily budget and an end date within the next 3,650 days.');
             if (!isDemoWallet() && state !== 'matched' && !confirm.checked) {
                 throw new Error('Confirm that this NWC connection has a spending limit in your wallet.');
             }
