@@ -1,7 +1,7 @@
 import NostrAds from '../nostr-ads.js';
 import {getConfig, getRelays} from './options.js';
 import {safeLinkUrl} from '../ad-render.js';
-import {confirmationEndpoint} from './click-confirmation.js?v=4';
+import {confirmationEndpoint} from './click-confirmation.js?v=7';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,
@@ -37,6 +37,18 @@ export async function loadDelegateDirectory() {
     return cachedDirectory;
 }
 window.addEventListener('nostrads:network', () => { cachedDirectory = null; });
+
+export async function lookupConfirmationEndpoint(key) {
+    const relays = await getRelays();
+    const network = NostrAds.newConsoleNetwork();
+    try {
+        const {profiles} = await network.lookupDelegate(relays, key);
+        const event = profiles.find(event => event.pubkey === key);
+        return event && confirmationEndpoint(decodeProfile(event));
+    } finally {
+        network.close();
+    }
+}
 
 function feeDescription(profile) {
     if (typeof profile['nostrads:fees'] !== 'string') return 'Service fee not published';

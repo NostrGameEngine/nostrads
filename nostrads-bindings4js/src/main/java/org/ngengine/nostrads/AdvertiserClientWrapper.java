@@ -259,22 +259,45 @@ public class AdvertiserClientWrapper extends NostrAds {
         });
     }
 
+    private AdBidEvent ownedBid(String eventJson) throws Exception {
+        init();
+        SignedNostrEvent event = new SignedNostrEvent(NGEPlatform.get().fromJSON(eventJson, Map.class));
+        if (event.getKind() != AdBidEvent.KIND || !event.verify() || !event.getPubkey().equals(signer.getPublicKey().await())) {
+            throw new IllegalArgumentException("Open a creative signed by your account");
+        }
+        return new AdBidEvent(taxonomy, event);
+    }
+
+    private Map<String, Object> readDelegateSettings(AdBidEvent bid) throws Exception {
+        String encrypted = bid.getFirstTag("D").get(1);
+        return NGEPlatform.get().fromJSON(signer.decrypt(encrypted, bid.getDelegate()).await(), Map.class);
+    }
+
+    /** Return only the daily limit. A duplicate needs its own wallet authorization and confirmation secret. */
+    @JSExport
+    public void getCreativeBudget(String eventJson, ConsoleDataCallback callback) {
+        ctx.run(() -> {
+            try {
+                Object value = readDelegateSettings(ownedBid(eventJson)).get("dailyBudget");
+                if (!(value instanceof Number)) throw new IllegalArgumentException("Missing daily budget");
+                double amount = ((Number) value).doubleValue();
+                if (amount <= 0 || amount > 9007199254740991D || Math.rint(amount) != amount) {
+                    throw new IllegalArgumentException("Invalid daily budget");
+                }
+                callback.accept(TeaVMJsConverter.toJSObject(Map.of("dailyMsats", amount)), null);
+            } catch (Exception error) {
+                callback.accept(null, "Could not read the daily budget. Set a limit for the new creative.");
+            }
+        });
+    }
+
     @JSExport
     public void getConfirmationSetup(String eventJson, ConsoleDataCallback callback) {
         ctx.run(() -> {
             try {
-                init();
-                SignedNostrEvent event = new SignedNostrEvent(NGEPlatform.get().fromJSON(eventJson, Map.class));
-                if (!event.verify() || !event.getPubkey().equals(signer.getPublicKey().await())) {
-                    throw new IllegalArgumentException("Log in as the campaign owner to view its setup code");
-                }
-                AdBidEvent bid = new AdBidEvent(taxonomy, event);
+                AdBidEvent bid = ownedBid(eventJson);
                 if (!bid.requiresClickConfirmation()) throw new IllegalArgumentException("Click confirmation is disabled");
-                String encrypted = event.getFirstTag("D").get(1);
-                Map<String, Object> payload = NGEPlatform
-                    .get()
-                    .fromJSON(signer.decrypt(encrypted, bid.getDelegate()).await(), Map.class);
-                String secret = (String) payload.get("confirmationSecret");
+                String secret = (String) readDelegateSettings(bid).get("confirmationSecret");
                 if (secret == null || !secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException(
                     "Invalid confirmation secret"
                 );

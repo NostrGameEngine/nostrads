@@ -1,8 +1,8 @@
 import Renderer, { safeLinkUrl, safeImageUrl } from '../ad-render.js';
 import { defaultDelegate, getConfig, getImageOrigins, previewImageUrl } from '../components/options.js';
-import { setupDelegates } from '../components/delegates.js?v=4';
-import { setupWalletBudget } from '../components/wallet-budget.js?v=4';
-import { setupClickConfirmation } from '../components/click-confirmation.js?v=4';
+import { setupDelegates } from '../components/delegates.js?v=7';
+import { setupEndDate, setupWalletBudget } from '../components/wallet-budget.js?v=5';
+import { setupClickConfirmation } from '../components/click-confirmation.js?v=7';
 
 // The field name stays the same on every bid. IDs, labels and descriptions are local to each card.
 function bindFields(view, index) {
@@ -170,7 +170,7 @@ async function loadProps(view, { event, content, mode }, lifecycle) {
     if (config.testmode && mode !== 'see') {
         const nwcInput = view.querySelector('[data-field="nwc"]');
         const nwcInfo = view.querySelector('[data-field="nwcInfo"]');
-        nwcInput.value = config.testmode_config?.nwc || '';
+        nwcInput.defaultValue = config.testmode_config?.nwc || '';
         nwcInfo.textContent = nwcInput.value
             ? 'Demo console · A test wallet connection is prefilled.'
             : 'Demo console · Use a test wallet for this campaign.';
@@ -179,6 +179,30 @@ async function loadProps(view, { event, content, mode }, lifecycle) {
     const dailyBudgetInput = view.querySelector('input[name="dailyBudget"]');
     if (mode === 'new') dailyBudgetInput.value = '1000';
     else dailyBudgetInput.placeholder = mode === 'see' ? 'Private' : 'Set a daily limit';
+}
+
+// Copy only editable campaign data. Do not copy authorization, acknowledgements,
+// generated snippets or object URLs owned by the source card.
+function copyDraft(source, target) {
+    for (const input of getInputs(target)) {
+        if (input.name === 'nwc') continue;
+        const original = source.querySelector(input.dataset.field
+            ? `[data-field="${input.dataset.field}"]` : `[name="${input.name}"]`);
+        if (input.type === 'file') {
+            if (original.files.length) {
+                input.files = original.files;
+                if (original.validity.customError) input.setCustomValidity(original.validationMessage);
+            }
+            if (original.dataset.existingImageUrl) input.dataset.existingImageUrl = original.dataset.existingImageUrl;
+        } else if (input.type === 'checkbox') {
+            input.checked = original.checked;
+        } else if (input.multiple) {
+            const selected = new Set(Array.from(original.selectedOptions, option => option.value));
+            for (const option of input.options) option.selected = selected.has(option.value);
+        } else {
+            input.value = original.value;
+        }
+    }
 }
 
 function setupChoices(select, name, lifecycle) {
@@ -292,24 +316,27 @@ export function createCreative(template, index) {
     const lifecycle = {active: true, cleanup: []};
     const field = name => view.querySelector(`[name="${name}"]`);
     const remove = view.querySelector('.remove-creative');
+    const duplicate = view.querySelector('.duplicate-creative');
+    const maximum = view.querySelector('[data-field="max-expiry"]');
     const choices = [];
     let wallet;
     let confirmation;
-    let published = false;
-    let needsSetup = false;
+    let published = null;
 
     function lock() {
         for (const input of getInputs(view)) input.disabled = true;
         for (const select of choices) select.disable();
         for (const button of view.querySelectorAll('.delegate-select')) button.disabled = true;
         remove.hidden = true;
+        maximum.hidden = true;
     }
 
     return {
-        view, field, remove,
-        get published() { return published; },
-        get needsSetup() { return needsSetup; },
-        async initialize(context, taxonomy, previous, loadSetup) {
+        view, field, remove, duplicate,
+        get published() { return Boolean(published); },
+        get publishedEvent() { return published; },
+        get confirmation() { return confirmation; },
+        async initialize(context, taxonomy, previous) {
             for (const {id, label} of taxonomy.categories) field('category').add(new Option(label, id));
             for (const [code, name] of Object.entries(taxonomy.languages)) {
                 field('languages').add(new Option(`${code.toUpperCase()} - ${name}`, code));
@@ -318,9 +345,22 @@ export function createCreative(template, index) {
             await loadProps(view, context, lifecycle);
             if (!lifecycle.active) return;
             if (previous) field('delegate').value = previous.field('delegate').value;
+            if (context.mode === 'duplicate') {
+                const note = view.querySelector('[data-field="duplicate-note"]');
+                if (context.draft) {
+                    copyDraft(context.draft, view);
+                } else if (context.dailyMsats) {
+                    field('dailyBudget').value = String(context.dailyMsats / 1000);
+                }
+                note.hidden = false;
+                note.textContent = field('dailyBudget').value
+                    ? 'This copy has its own budget. Check the wallet connection before publishing.'
+                    : 'Set a daily budget and check the wallet connection for this copy.';
+            }
+            setupEndDate(view);
             const delegates = await setupDelegates(view, lifecycle);
             if (!lifecycle.active) return;
-            confirmation = setupClickConfirmation(view, lifecycle, delegates, loadSetup, editable ? null : context.event);
+            confirmation = setupClickConfirmation(view, lifecycle, delegates, editable ? null : context.event);
             wallet = await setupWalletBudget(view, lifecycle);
             if (!lifecycle.active) return;
             choices.push(setupChoices(field('category'), 'categories', lifecycle));
@@ -336,33 +376,17 @@ export function createCreative(template, index) {
         async prepare(client) {
             const data = await getData(view, client);
             wallet.validatePublishData(data);
-            data.confirmationSecret = confirmation.beforePublish();
-            if (data.confirmationSecret) {
-                const target = new URL(data.link);
-                // The signed bid ID does not exist until the link is finalized.
-                // This public marker lets a shared landing page select the right setup.
-                const marker = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-                    byte => byte.toString(16).padStart(2, '0')).join('');
-                target.searchParams.set('nostrads_creative', marker);
-                target.searchParams.set('nostrads_offer', '$OFFER_ID');
-                data.link = target.href.replace('%24OFFER_ID', '$OFFER_ID');
-            }
+            confirmation.prepare(data);
             return data;
         },
         markPublished(event) {
-            published = true;
+            published = event;
             lock();
             field('nwc').value = '';
             field('nwc').dispatchEvent(new Event('input'));
             view.querySelector('[data-field="nwcInfo"]').hidden = true;
             view.querySelector('.creative-state').hidden = false;
-            needsSetup = confirmation.published(event);
-        },
-        showSetup() {
-            view.open = true;
-            const setup = view.querySelector('[data-field="confirmation-setup"]');
-            setup.open = true;
-            setup.scrollIntoView({block: 'center'});
+            return confirmation.published(event);
         },
         dispose() {
             lifecycle.active = false;

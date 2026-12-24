@@ -9,6 +9,48 @@
         <button type="button" id="add-creative" class="secondary" hidden>＋ Add creative</button>
     </div>
     <div id="creative-list"></div>
+    <section id="confirmation-setup" aria-labelledby="confirmation-heading" hidden>
+        <div class="confirmation-heading">
+            <h2 id="confirmation-heading">Campaign HTML <span id="confirmation-count"></span></h2>
+            <div class="confirmation-actions">
+                <span id="confirmation-copy-status" role="status"></span>
+                <button type="button" id="copy-confirmation-browser" disabled>Copy HTML</button>
+            </div>
+        </div>
+        <p id="confirmation-draft"></p>
+        <div id="confirmation-browser" hidden>
+            <p>Paste this script once before <code>&lt;/body&gt;</code> on each landing page. It confirms only the creative that brought the visitor there.</p>
+            <pre><code id="confirmation-browser-code"></code></pre>
+        </div>
+        <details id="confirmation-server" hidden>
+            <summary>Required server setup</summary>
+            <p>Install the matching endpoint for each published creative. Keep its confirmation secret on your server.</p>
+            <label id="confirmation-creative-label" for="confirmation-creative">Published creative</label>
+            <select id="confirmation-creative"></select>
+            <dl class="confirmation-routes">
+                <dt>Your server endpoint</dt>
+                <dd id="website-endpoint"></dd>
+                <dt>Delegate endpoint</dt>
+                <dd id="delegate-endpoint"></dd>
+            </dl>
+            <div class="server-settings">
+                <label for="confirmation-secret">Server environment variable</label>
+                <code id="confirmation-secret-label"></code>
+                <button type="button" id="load-confirmation-setup" class="secondary">Unlock server secret</button>
+                <input id="confirmation-secret" type="password" readonly autocomplete="off">
+                <button type="button" id="copy-confirmation-secret" class="secondary">Copy secret</button>
+                <label for="confirmation-language">Server language</label>
+                <select id="confirmation-language">
+                    <option value="node">Node.js / Express</option>
+                    <option value="php">PHP</option>
+                    <option value="python">Python / Flask</option>
+                </select>
+                <pre><code id="confirmation-code"></code></pre>
+                <button type="button" id="copy-confirmation-code" class="secondary" hidden>Copy server code</button>
+                <p id="confirmation-setup-status" role="status"></p>
+            </div>
+        </details>
+    </section>
     <div id="error" role="alert"></div>
     <div class="editor-actions">
         <div id="publish-summary" role="status"></div>
@@ -29,6 +71,7 @@
             </summary>
             <div class="creative-tools">
                 <button type="button" class="secondary" data-field="open-preview">Preview ad</button>
+                <button type="button" class="secondary duplicate-creative">Duplicate creative</button>
                 <button type="button" class="text-button remove-creative" hidden>Remove creative</button>
             </div>
             <div class="editor-fields">
@@ -52,8 +95,11 @@
                             ><small>The amount you offer for each click.</small></label
                         >
                         <input type="number" cnvTo="sats" name="bid" min="0.001" step="0.001" placeholder="50" required />
-                        <label for="expire_at"><span>End date</span><small>Choose when the ad stops running.</small></label>
-                        <input type="date" alias="expiration" name="expire_at" required />
+                        <label for="expire_at"><span>End date</span><small data-field="expiry-hint"></small></label>
+                        <div class="expiry-controls">
+                            <input type="date" alias="expiration" name="expire_at" aria-describedby="expiry-hint" required />
+                            <button type="button" class="secondary" data-field="max-expiry">Use maximum</button>
+                        </div>
                     </div>
                 </section>
                 <section class="editor-panel">
@@ -155,6 +201,7 @@
                 <section class="editor-panel">
                     <h2>Budget &amp; payments</h2>
                     <div>
+                        <p class="muted" data-field="duplicate-note" hidden></p>
                         <label for="dailyBudget"
                             ><span>Daily budget for this creative (sats)</span
                             ><small>Each creative spends independently. The daily limits add up across the campaign.</small></label
@@ -207,31 +254,6 @@
                             <p data-field="click-confirmation-status" role="status">Select a delegate to check availability.</p>
                         </div>
                         <button type="button" class="refresh-delegate text-button" data-field="refresh-delegate" hidden>Refresh delegate profile</button>
-                        <details data-field="confirmation-setup" hidden>
-                            <summary>Website setup code</summary>
-                            <label for="confirmation-integration">Integration</label>
-                            <select data-field="confirmation-integration">
-                                <option value="browser">HTML script and server endpoint</option>
-                                <option value="server">Server only</option>
-                            </select>
-                            <div data-field="confirmation-browser">
-                                <p data-field="confirmation-browser-note"></p>
-                                <pre><code data-field="confirmation-browser-code"></code></pre>
-                                <button type="button" data-field="copy-confirmation-browser" class="secondary">Copy HTML script</button>
-                            </div>
-                            <div data-field="confirmation-server" hidden>
-                                <p>Set this creative’s secret on your server using the variable name below.</p>
-                                <button type="button" data-field="load-confirmation-setup" class="secondary">Show server setup and secret</button>
-                                <label for="confirmation-secret" data-field="confirmation-secret-label"></label>
-                                <input data-field="confirmation-secret" type="password" readonly autocomplete="off">
-                                <button type="button" data-field="copy-confirmation-secret" class="secondary">Copy secret</button>
-                                <label for="confirmation-language">Server language</label>
-                                <select data-field="confirmation-language"><option value="node">Node.js / Express</option><option value="php">PHP</option><option value="python">Python / Flask</option></select>
-                                <pre><code data-field="confirmation-code"></code></pre>
-                                <button type="button" data-field="copy-confirmation-code" class="secondary" hidden>Copy server code</button>
-                            </div>
-                            <p data-field="confirmation-setup-status" role="status"></p>
-                        </details>
                     </div>
                 </section>
                 <dialog class="creative-preview-dialog" aria-label="Ad preview">

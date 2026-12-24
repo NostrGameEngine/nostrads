@@ -130,6 +130,12 @@ try {
     );
     assert((await page.locator('.creative-preview-dialog').boundingBox()).width >= 800, 'preview dialog is too small');
     await page.getByRole('button', { name: 'Close ad preview', exact: true }).click();
+    await page.locator('.duplicate-creative').click();
+    await page.getByRole('heading', {name: 'Duplicate creative'}).waitFor();
+    await page.locator('#existing-image-note').waitFor();
+    assert.equal(await page.locator('#payloadImage').getAttribute('data-existing-image-url'), imageUrl);
+    assert.equal(await page.locator('#nwc').inputValue(), '');
+    assert.equal(await page.locator('#payloadImage').isEnabled(), true);
     await page.locator('#campaigns-nav').click();
     await page.waitForFunction(() => document.querySelectorAll('.campaign-row').length === 2);
     await page.locator('#campaign-search').fill('no-such-campaign');
@@ -175,8 +181,16 @@ try {
         'navigation lost the signer'
     );
     await page.locator('input[name="nwc"]').fill('nostr+walletconnect://must-be-cleared');
-    await page.locator('#add-creative').click();
     const drafts = page.locator('#creative-list > .creative');
+    await page.locator('#payloadImage').setInputFiles({
+        name: 'draft.png', mimeType: 'image/png', buffer: await readFile(resolve(moduleRoot, 'src/imgs/mark.png'))
+    });
+    await page.locator('.duplicate-creative').click();
+    await drafts.nth(1).locator('#creative-1-nwc').waitFor();
+    assert.equal(await drafts.nth(1).locator('[name="nwc"]').inputValue(), '');
+    assert.equal(await drafts.nth(1).locator('[data-field="payloadImage"]').evaluate(el=>el.files[0].name), 'draft.png');
+    await drafts.nth(1).locator('.remove-creative').click();
+    await page.locator('#add-creative').click();
     await drafts.nth(1).locator('[name="nwc"]').waitFor();
     assert.equal(await drafts.nth(1).locator('[name="nwc"]').inputValue(), '', 'copied another creative’s wallet');
     assert.equal(await drafts.nth(0).locator('[name="nwc"]').inputValue(), 'nostr+walletconnect://must-be-cleared');

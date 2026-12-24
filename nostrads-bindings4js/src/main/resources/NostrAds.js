@@ -22,6 +22,9 @@ const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
                 });
             });
         },
+        getCreativeBudget: (event) => new Promise((resolve, reject) => {
+            ads.getCreativeBudget(JSON.stringify(event), (result, error) => error ? reject(new Error(error)) : resolve(result));
+        }),
         getConfirmationSetup: (event) => new Promise((resolve, reject) => {
             ads.getConfirmationSetup(JSON.stringify(event), (result, error) => error ? reject(new Error(error)) : resolve(result));
         }),

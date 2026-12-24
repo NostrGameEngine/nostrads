@@ -10,7 +10,7 @@ import showLogin from './components/login.js';
 import { getAds } from './components/adstore.js';
 import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js';
 import connectQr from './components/connect-qr.js';
-import {loadDelegateDirectory} from './components/delegates.js?v=4';
+import {loadDelegateDirectory} from './components/delegates.js?v=7';
 import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js';
 
 const workspace = document.querySelector('#workspace');
@@ -439,15 +439,18 @@ async function renderRoute() {
         workspace.innerHTML = '<p role="status">Loading campaign editor…</p>';
         try {
             const [{ mountEditor }, response] = await Promise.all([
-                import('./edit/edit.js?v=4'),
-                fetch(new URL('./edit/form.html?v=4', import.meta.url)),
+                import('./edit/edit.js?v=7'),
+                fetch(new URL('./edit/form.html?v=7', import.meta.url)),
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (epoch !== generation || getSession() !== account) return;
             const params = new URLSearchParams(route.includes('?') ? route.slice(route.indexOf('?') + 1) : '');
-            const heading = route === 'new' ? 'New campaign' : params.has('add') ? 'Add creative' : 'Creative details';
+            const heading = route === 'new' ? 'New campaign' : params.has('add') ? 'Add creative'
+                : params.has('duplicate') ? 'Duplicate creative' : 'Creative details';
             const help = route === 'new'
                 ? 'Add one or more creatives. Each has its own budget and payment settings.'
+                : params.has('duplicate')
+                    ? 'Edit this copy and publish it alongside the original in the same campaign.'
                 : params.has('add')
                     ? 'New creatives run alongside the others in this campaign.'
                     : 'Each creative has its own bid, budget and end date.';
