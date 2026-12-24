@@ -514,10 +514,12 @@ public abstract class AbstractAdService implements Closeable {
     }
 
     /** Removes and closes a negotiation immediately after an admission or publish failure. */
-    protected synchronized void unregisterNegotiation(NegotiationHandler negotiation) {
-        activeNegotiations.remove(negotiation);
-        activeCounterparties.remove(negotiation);
-        if (!(this instanceof DelegateService)) untrackCancellationTargets(negotiation.getBidEvent());
+    protected void unregisterNegotiation(NegotiationHandler negotiation) {
+        synchronized (this) {
+            activeNegotiations.remove(negotiation);
+            activeCounterparties.remove(negotiation);
+            if (!(this instanceof DelegateService)) untrackCancellationTargets(negotiation.getBidEvent());
+        }
         negotiation.close();
     }
 

@@ -92,6 +92,50 @@ public class TestClickPaymentGate {
     }
 
     @Test(timeout = 10000)
+    public void closeNotifiesOnceOutsideNegotiationAndServiceLocks() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            class Service extends AbstractAdService {
+
+                Service() throws Exception {
+                    super(fixture.pool, fixture.viewer, null);
+                    startService();
+                    registerNegotiation(fixture.handler, fixture.viewer.getPublicKey().await());
+                }
+
+                void discard() {
+                    unregisterNegotiation(fixture.handler);
+                }
+            }
+            try (Service service = new Service()) {
+                AtomicInteger calls = new AtomicInteger();
+                fixture.handler.addListener(
+                    new NegotiationHandler.Listener() {
+                        @Override
+                        public void onBail(
+                            NegotiationHandler negotiation,
+                            AdBailEvent event,
+                            boolean initiatedByCounterparty
+                        ) {}
+
+                        @Override
+                        public void onClose(NegotiationHandler negotiation, AdOfferEvent offer) {
+                            assertTrue(negotiation.isClosed());
+                            assertFalse(Thread.holdsLock(negotiation));
+                            assertFalse(Thread.holdsLock(service));
+                            assertSame(fixture.offer, offer);
+                            calls.incrementAndGet();
+                            negotiation.close();
+                        }
+                    }
+                );
+                service.discard();
+                fixture.handler.close();
+                assertEquals(1, calls.get());
+            }
+        }
+    }
+
+    @Test(timeout = 10000)
     public void publisherShutdownPreservesARequestedPayment() throws Exception {
         try (Fixture fixture = new Fixture()) {
             for (boolean clicked : new boolean[] { false, true }) {

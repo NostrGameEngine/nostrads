@@ -91,7 +91,7 @@ public abstract class NegotiationHandler {
     private int counterpartyPenalty = 0;
     private int localPenalty = 0;
 
-    private volatile boolean closed = false;
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     protected static Void requireRelayAcknowledgement(List<AsyncTask<NostrMessageAck>> acknowledgements) {
         for (AsyncTask<NostrMessageAck> acknowledgement : acknowledgements) {
@@ -145,7 +145,7 @@ public abstract class NegotiationHandler {
      * @return
      */
     public boolean isClosed() {
-        return closed;
+        return closed.get();
     }
 
     /**
@@ -194,9 +194,10 @@ public abstract class NegotiationHandler {
      * Close the negotiation, stop listening for events and free resources.
      * Once a negotiation is closed, it cannot be reopened.
      */
-    public synchronized void close() {
-        if (closed) return; // already closed
-        closed = true;
+    public void close() {
+        // Listeners may wait for a journal write. Holding a monitor here can pin
+        // every Java 21 carrier thread before the write gets a chance to run.
+        if (!closed.compareAndSet(false, true)) return;
 
         for (Listener listener : listeners) {
             try {
