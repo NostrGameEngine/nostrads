@@ -2,7 +2,7 @@ CREATE TABLE instance(
     id INTEGER PRIMARY KEY CHECK(id=1), pubkey TEXT NOT NULL, fingerprint TEXT,
     visible INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0,
     announced INTEGER NOT NULL DEFAULT -1, profile_time INTEGER NOT NULL DEFAULT 0,
-    template TEXT, config_hash TEXT
+    template TEXT, config_hash TEXT, active INTEGER NOT NULL DEFAULT 0 CHECK(active>=0), waiting INTEGER NOT NULL DEFAULT 0 CHECK(waiting>=0)
 );
 CREATE TABLE bids(
     bid_id TEXT PRIMARY KEY, author TEXT NOT NULL, d TEXT NOT NULL, campaign TEXT,
@@ -15,6 +15,7 @@ CREATE TABLE bid_heads(
     slot INTEGER NOT NULL CHECK(slot IN (0,1)), PRIMARY KEY(author,d)
 );
 CREATE INDEX heads_slot ON bid_heads(slot,author);
+CREATE TABLE advertiser_counts(author TEXT PRIMARY KEY, active INTEGER NOT NULL CHECK(active>=0));
 CREATE TABLE cancellations(
     author TEXT NOT NULL, target_type TEXT NOT NULL, target TEXT NOT NULL, created_at INTEGER NOT NULL,
     event_id TEXT NOT NULL, PRIMARY KEY(author,target_type,target)
@@ -35,6 +36,13 @@ CREATE TABLE budget_windows(
     spent INTEGER NOT NULL DEFAULT 0 CHECK(typeof(spent)='integer' AND spent>=0),
     PRIMARY KEY(bid_id,counter,window_start)
 );
+CREATE TABLE terms(
+    offer_id TEXT PRIMARY KEY REFERENCES offers ON DELETE CASCADE, amount INTEGER NOT NULL,
+    fee INTEGER NOT NULL, routing INTEGER NOT NULL, budget INTEGER NOT NULL,
+    payouts INTEGER NOT NULL, interval INTEGER NOT NULL, collector TEXT
+);
+CREATE INDEX heads_revision ON bid_heads(bid_id);
+CREATE INDEX offer_retention ON offers(expires_at);
 CREATE TABLE reservations(
     offer_id TEXT PRIMARY KEY REFERENCES offers, budget_start INTEGER NOT NULL, payouts_start INTEGER NOT NULL,
     amount INTEGER NOT NULL CHECK(amount>0), routing INTEGER NOT NULL CHECK(routing>=0),
@@ -54,6 +62,7 @@ CREATE TABLE outbox(
 );
 CREATE INDEX outbox_work ON outbox(state,next_attempt_at);
 CREATE INDEX outbox_reference ON outbox(reference,kind);
+CREATE INDEX outbox_expiry ON outbox(expires_at);
 CREATE TABLE deliveries(
     event_id TEXT NOT NULL REFERENCES outbox ON DELETE CASCADE, relay TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL DEFAULT 0,

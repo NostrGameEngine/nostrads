@@ -45,7 +45,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
-import org.ngengine.nostrads.client.services.delegate.DelegateService;
+import org.ngengine.nostrads.client.services.delegate.ClickReceiver;
 import org.ngengine.platform.NGEPlatform;
 
 /**
@@ -54,7 +54,7 @@ import org.ngengine.platform.NGEPlatform;
 public final class ClickConfirmationApi implements AutoCloseable {
 
     public static final String PATH = "/confirm";
-    private final DelegateService delegate;
+    private final ClickReceiver delegate;
     private final HttpServer server;
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
         2,
@@ -64,7 +64,7 @@ public final class ClickConfirmationApi implements AutoCloseable {
         new ArrayBlockingQueue<>(128)
     );
 
-    public ClickConfirmationApi(DelegateService delegate, InetSocketAddress address) throws IOException {
+    public ClickConfirmationApi(ClickReceiver delegate, InetSocketAddress address) throws IOException {
         this.delegate = delegate;
         server = HttpServer.create(address, 64);
         server.setExecutor(executor);

@@ -89,7 +89,7 @@ import org.ngengine.platform.VStore;
 import org.ngengine.wallets.PayResponse;
 import org.ngengine.wallets.nip47.NWCUri;
 
-public class DelegateService extends AbstractAdService {
+public class DelegateService extends AbstractAdService implements ClickReceiver {
 
     private static final Logger logger = Logger.getLogger(DelegateService.class.getName());
     private final BiFunction<DelegateNegotiationHandler, AdOfferEvent, AsyncTask<Boolean>> filterNegotiations;

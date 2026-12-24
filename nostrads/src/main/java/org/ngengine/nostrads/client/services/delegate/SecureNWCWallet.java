@@ -29,26 +29,30 @@ import org.ngengine.wallets.nip47.NWCWallet;
 /**
  * NIP-47 wallet path that authenticates replies and validates payment results.
  */
-final class SecureNWCWallet extends NWCWallet {
+public final class SecureNWCWallet extends NWCWallet {
 
     private final NostrPool ownedPool;
 
-    SecureNWCWallet(NWCUri uri) {
+    public SecureNWCWallet(NWCUri uri) {
         this(validatedPool(uri), uri);
     }
 
-    SecureNWCWallet(NostrPool pool, NWCUri uri) {
+    public SecureNWCWallet(NostrPool pool, NWCUri uri) {
         super(pool, uri);
         this.ownedPool = pool;
     }
 
     private static NostrPool validatedPool(NWCUri uri) {
+        validateRelays(uri);
+        return new VerifiedNostrPool();
+    }
+
+    public static void validateRelays(NWCUri uri) {
         List<String> relays = uri.getRelays();
         if (relays.isEmpty() || relays.size() > 5) {
             throw new IllegalArgumentException("NWC must specify between one and five relays");
         }
         for (String relay : relays) validatePublicRelay(relay);
-        return new VerifiedNostrPool();
     }
 
     private static void validatePublicRelay(String relay) {
@@ -86,7 +90,7 @@ final class SecureNWCWallet extends NWCWallet {
      * Only explicit rejections authorize releasing the payment reservation.
      * Generic errors and timeouts can arrive after the wallet has submitted a payment.
      */
-    static boolean isDefinitiveFailure(Throwable error) {
+    public static boolean isDefinitiveFailure(Throwable error) {
         Throwable current = error;
         while (current != null) {
             if (current instanceof NWCException) {
@@ -113,7 +117,7 @@ final class SecureNWCWallet extends NWCWallet {
         ownedPool.close();
     }
 
-    AsyncTask<PayResponse> payInvoice(
+    public AsyncTask<PayResponse> payInvoice(
         @Nonnull String invoice,
         long amountMsats,
         long maxRoutingFeeMsats,

@@ -35,6 +35,35 @@ public final class Database implements AutoCloseable {
     }
 
     private final Path path;
+
+    public long freeBytes() throws IOException {
+        return Files.getFileStore(path.getParent()).getUsableSpace();
+    }
+
+    public String statistics() throws IOException {
+        Path wal = Path.of(path + "-wal");
+        return (
+            "commits=" +
+            commits +
+            " writerQueue=" +
+            writer.getQueue().size() +
+            " busy=" +
+            busy +
+            " writerWaitUs=" +
+            waitNanos.sum() /
+            1000 +
+            " transactionUs=" +
+            transactionNanos.sum() /
+            1000 +
+            " dbBytes=" +
+            Files.size(path) +
+            " walBytes=" +
+            (Files.exists(wal) ? Files.size(wal) : 0) +
+            " freeBytes=" +
+            freeBytes()
+        );
+    }
+
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(
         1,
         1,
