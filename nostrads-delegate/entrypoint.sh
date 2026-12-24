@@ -1,7 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 
-java_command=(java -Dsaferalloc.native.override=/app/native/libsaferalloc.so -jar /app/nostrads-delegate.jar "$@")
+umask 077
+java_command=(
+    java
+    -Dsaferalloc.native.override=/app/native/libsaferalloc.so
+    -Dorg.sqlite.lib.path=/app/native
+    -Dorg.sqlite.lib.name=libsqlitejdbc.so
+    -jar /app/nostrads-delegate.jar "$@"
+)
 if [[ -z "${TUNNEL_TOKEN:-}" && -z "${TUNNEL_TOKEN_FILE:-}" ]]; then
     exec "${java_command[@]}"
 fi

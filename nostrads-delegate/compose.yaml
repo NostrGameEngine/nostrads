@@ -1,24 +1,27 @@
-# Build the JAR with ../gradlew :nostrads-delegate:shadowJar first.
-# Configure the tunnel hostname to forward to http://127.0.0.1:8090.
-# Keep TUNNEL_TOKEN and NOSTRADS_CONFIRMATION_URL in a private .env file.
+# First run ../gradlew :nostrads-delegate:shadowJar. Use a separate project and volume per identity.
 services:
   delegate:
     build: .
     restart: unless-stopped
+    user: "10001:10001"
     command:
-      - --confirmation-url
-      - ${NOSTRADS_CONFIRMATION_URL:?Set the HTTPS /confirm URL configured in your tunnel}
+      - --config
+      - /run/config/delegate.json
+      - --key-file
+      - /run/secrets/delegate.key
     environment:
+      APP_DATA_DIR: /data
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+      NOSTRADS_CONFIRMATION_URL: ${NOSTRADS_CONFIRMATION_URL:-}
     volumes:
       - delegate-data:/data
+      - "${DELEGATE_CONFIG_FILE:?Set DELEGATE_CONFIG_FILE}:/run/config/delegate.json:ro"
+      - "${DELEGATE_KEY_FILE:?Set DELEGATE_KEY_FILE}:/run/secrets/delegate.key:ro"
     read_only: true
     tmpfs:
-      - /tmp:size=64m,mode=1777
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 60s
 volumes:
   delegate-data:

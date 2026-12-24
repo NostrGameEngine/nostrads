@@ -10,6 +10,9 @@ RUN apt-get update \
     && mkdir -p /native \
     && unzip -p /tmp/nostrads-delegate.jar "natives/linux/${native_arch}/libsaferalloc.so" > /native/libsaferalloc.so \
     && chmod 0555 /native/libsaferalloc.so \
+    && unzip -p /tmp/nostrads-delegate.jar "org/sqlite/native/Linux/${native_arch}/libsqlitejdbc.so" > /native/libsqlitejdbc.so \
+    && test -s /native/libsqlitejdbc.so \
+    && chmod 0555 /native/libsqlitejdbc.so \
     && rm -rf /var/lib/apt/lists/* /tmp/nostrads-delegate.jar
 
 FROM docker.io/library/eclipse-temurin:21-jre-noble@sha256:ca397720325ceefe39ce397f186759fc87d9efafb2dc4ce53315980844c2f4f2
@@ -27,6 +30,7 @@ RUN apt-get update \
 
 COPY --chmod=0444 dist/portable/nostrads-delegate-fat-all.jar /app/nostrads-delegate.jar
 COPY --from=native --chmod=0555 /native/libsaferalloc.so /app/native/libsaferalloc.so
+COPY --from=native --chmod=0555 /native/libsqlitejdbc.so /app/native/libsqlitejdbc.so
 COPY --from=tunnel --chmod=0555 /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 COPY --chmod=0555 entrypoint.sh /app/entrypoint.sh
 

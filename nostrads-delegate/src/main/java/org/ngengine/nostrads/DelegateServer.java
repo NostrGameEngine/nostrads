@@ -638,6 +638,17 @@ public class DelegateServer {
                             System.exit(0);
                             break;
                         }
+                    case "--verify-storage":
+                        verifyRuntime();
+                        try (
+                            org.ngengine.nostrads.delegate.storage.sqlite.Database db = new org.ngengine.nostrads.delegate.storage.sqlite.Database(
+                                Path.of(System.getenv().getOrDefault("APP_DATA_DIR", ".")).resolve("runtime-check.sqlite"),
+                                "offline-probe"
+                            )
+                        ) {
+                            db.verify();
+                        }
+                        return;
                     case "--verify-runtime":
                         {
                             verifyRuntime();
@@ -654,7 +665,7 @@ public class DelegateServer {
         load();
     }
 
-    static void verifyRuntime() {
+    static void verifyRuntime() throws Exception {
         SaferAlloc.ensureLoaded();
         ByteBuffer buffer = SaferAlloc.malloc(32);
         try {
@@ -668,6 +679,9 @@ public class DelegateServer {
         } finally {
             SaferAlloc.free(buffer);
         }
-        System.out.println("Native safe allocator verified successfully.");
+        org.ngengine.nostrads.delegate.storage.sqlite.Database.verifyRuntime(
+            Path.of(System.getenv().getOrDefault("APP_DATA_DIR", "."))
+        );
+        System.out.println("Native allocator and SQLite WAL verified successfully.");
     }
 }

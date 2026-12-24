@@ -253,7 +253,17 @@ jobs:
           set -euo pipefail
           IMAGE_NAME=$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
           docker build --pull -t "$IMAGE_NAME:$IMAGE_TAG" .
-          docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop=ALL --security-opt=no-new-privileges "$IMAGE_NAME:$IMAGE_TAG" --verify-runtime
+          test "$(unzip -p dist/portable/*.jar META-INF/services/java.sql.Driver)" = org.sqlite.JDBC
+          for arch in x86_64 aarch64; do
+            unzip -t dist/portable/*.jar "org/sqlite/native/Linux/$arch/libsqlitejdbc.so"
+          done
+          opts=(--rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 --cap-drop=ALL --security-opt=no-new-privileges)
+          docker run "${opts[@]}" --tmpfs /data:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700 "$IMAGE_NAME:$IMAGE_TAG" --verify-runtime
+          volume=$(docker volume create)
+          trap 'docker volume rm "$volume"' EXIT
+          for attempt in 1 2; do
+            docker run "${opts[@]}" -v "$volume:/data" "$IMAGE_NAME:$IMAGE_TAG" --verify-storage
+          done
       - name: Login to GitHub Container Registry
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Set up Docker Buildx

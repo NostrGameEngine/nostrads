@@ -45,6 +45,7 @@ dependencies {
     implementation catalogLibrary(development ? "nge-platform-common-development" : "nge-platform-common")
     implementation platformJvm
     implementation libs.saferalloc
+    implementation libs.sqlite.jdbc
 
     testImplementation libs.junit
     testImplementation platformJvm

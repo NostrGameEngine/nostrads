@@ -2294,5 +2294,21 @@
             <sha256 value="0a41ef0ba970a4bed874ef8792f8cdfda64d5acd8f99e9958262cf2b7dd467a2" origin="Verified against Maven Central artifact and published SHA-256"/>
          </artifact>
       </component>
+      <component group="org.xerial" name="sqlite-jdbc" version="3.55.0.0">
+         <artifact name="sqlite-jdbc-3.55.0.0.jar">
+            <sha256 value="e3c658125a6faf6399baa84bb4418c739f4eab8266be9648c0c1a0df97ec2c0f" origin="Verified Maven Central checksum"/>
+         </artifact>
+         <artifact name="sqlite-jdbc-3.55.0.0.pom">
+            <sha256 value="be006684bf34dbdab034c7b4cbe24018e9ac5d605eb2869bdeb33533e48106f1" origin="Verified Maven Central checksum"/>
+         </artifact>
+      </component>
+      <component group="org.junit" name="junit-bom" version="5.12.2">
+         <artifact name="junit-bom-5.12.2.module">
+            <sha256 value="de70ac5d91a52656d8890a6d23b9e04d99b99b1a0402530decad71bf31b2735e" origin="Verified Maven Central checksum"/>
+         </artifact>
+         <artifact name="junit-bom-5.12.2.pom">
+            <sha256 value="cef80fec86454f6806bfb0df24669b5c6f32e2cb728539ea859f47dfdc9bbc17" origin="Verified Maven Central checksum"/>
+         </artifact>
+      </component>
    </components>
 </verification-metadata>
