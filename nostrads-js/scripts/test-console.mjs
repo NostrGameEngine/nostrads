@@ -68,6 +68,8 @@ const mixedCreative = signEvent({
     ],
 }, key);
 let includeSibling = false;
+let holdEndOfStream = true;
+const heldResponses = [];
 const errors = [];
 try {
     const context = await runtime.browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -90,6 +92,10 @@ try {
                     socket.send(JSON.stringify(['EVENT', id, fixture]));
                     socket.send(JSON.stringify(['EVENT', id, imageFixture]));
                     if (includeSibling) socket.send(JSON.stringify(['EVENT', id, mixedCreative]));
+                    if (holdEndOfStream) {
+                        heldResponses.push(() => socket.send(JSON.stringify(['EOSE', id])));
+                        return;
+                    }
                 }
                 socket.send(JSON.stringify(['EOSE', id]));
             } else if (type === 'EVENT') socket.send(JSON.stringify(['OK', id.id, true, '']));
@@ -107,7 +113,15 @@ try {
         await page.evaluate(async () => (await import('/src/console/components/session.js')).getSession().pubkey),
         pubkey
     );
-    await page.locator('.campaign-row').first().waitFor({ timeout: 40000 });
+    // Show signed bids on a cold start without waiting for the slowest relay.
+    await page.locator('.campaign-row').first().waitFor({timeout:3000});
+    assert(heldResponses.length > 0);
+    assert(await page.locator('#refresh').isDisabled());
+    assert(await page.locator('[data-action="pause"]').first().isDisabled());
+    assert(await page.locator('[data-action="preview"]').first().isEnabled());
+    holdEndOfStream = false;
+    for (const finish of heldResponses) finish();
+    await page.locator('#refresh:enabled').waitFor();
     assert.equal(await page.locator('#published-count').textContent(), '2');
     await page.waitForFunction(() => document.querySelector('.campaign-thumb img')?.naturalWidth > 0);
     assert.match(await page.locator('.campaign-thumb img').first().getAttribute('src'), /^blob:/);
@@ -117,7 +131,16 @@ try {
         'campaign thumbnails rendered an ad action overlay'
     );
 
-    await page.getByRole('button', { name: 'Open Image campaign fixture', exact: true }).click();
+    const pictureRow = page.locator('.campaign-line').filter({hasText:'Image campaign fixture'});
+    const dashboardUrl = page.url();
+    await pictureRow.getByRole('button',{name:'Preview creative'}).click();
+    await page.waitForFunction(()=>document.querySelector('dialog[open] [data-field="preview"]')?.style.backgroundImage.includes('blob:'));
+    await page.locator('dialog[open] [data-field="preview"]').click();
+    assert.equal(context.pages().length,1);
+    await page.keyboard.press('Escape');
+    await page.locator('.creative-preview-dialog').waitFor({state:'detached'});
+    assert.equal(page.url(),dashboardUrl);
+    await pictureRow.getByRole('button', {name:'Edit campaign'}).click();
     await page.waitForFunction(() => document.querySelectorAll('#adForm .choices').length === 2);
     assert.equal(
         await page.locator('#payloadImage').evaluate((input) => input.files.length),
@@ -131,11 +154,11 @@ try {
     assert((await page.locator('.creative-preview-dialog').boundingBox()).width >= 800, 'preview dialog is too small');
     await page.getByRole('button', { name: 'Close ad preview', exact: true }).click();
     await page.locator('.duplicate-creative').click();
-    await page.getByRole('heading', {name: 'Duplicate creative'}).waitFor();
-    await page.locator('#existing-image-note').waitFor();
-    assert.equal(await page.locator('#payloadImage').getAttribute('data-existing-image-url'), imageUrl);
-    assert.equal(await page.locator('#nwc').inputValue(), '');
-    assert.equal(await page.locator('#payloadImage').isEnabled(), true);
+    const duplicate = page.locator('.creative').nth(1);
+    await duplicate.locator('[data-field="existing-image-note"]').waitFor();
+    assert.equal(await duplicate.locator('[data-field="payloadImage"]').getAttribute('data-existing-image-url'), imageUrl);
+    assert.equal(await duplicate.locator('[name="nwc"]').inputValue(), '');
+    assert.equal(await duplicate.locator('[data-field="payloadImage"]').isEnabled(), true);
     await page.locator('#campaigns-nav').click();
     await page.waitForFunction(() => document.querySelectorAll('.campaign-row').length === 2);
     await page.locator('#campaign-search').fill('no-such-campaign');
@@ -155,12 +178,37 @@ try {
     await page.locator('#format-filter').selectOption('all');
     const qaDir = resolve(moduleRoot, 'build/qa');
     await mkdir(qaDir, { recursive: true });
-    for (const width of [1440, 768, 390, 320]) {
+    assert.equal(await page.locator('.campaign-columns > span').last().textContent(), '');
+    assert.equal(await page.locator('.campaign-variants button.campaign-row, .row-arrow').count(),0);
+    assert(await page.locator('.campaign-tools button').evaluateAll(buttons =>
+        buttons.every(button => !button.textContent && button.querySelector('svg') &&
+            button.title && button.title === button.getAttribute('aria-label'))));
+    for (const width of [1440, 1151, 1150, 1024, 900, 801, 800, 768, 621, 620, 560, 430, 401, 400, 390, 360, 320]) {
         await page.setViewportSize({ width, height: 1000 });
         assert(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             `dashboard overflow at ${width}`
         );
+        assert(await page.evaluate(() => {
+            const heading = document.querySelector('.campaign-columns').getBoundingClientRect();
+            const list = document.querySelector('#campaign-list').getBoundingClientRect();
+            if (heading.width && Math.abs(heading.right - list.right) > 1) return false;
+            return Array.from(document.querySelectorAll('.campaign-line')).every(line => {
+                const controls = line.querySelector('.campaign-tools').getBoundingClientRect();
+                const data = line.querySelector('.campaign-row').getBoundingClientRect();
+                const buttons = Array.from(line.querySelectorAll('.campaign-tools button'));
+                if (!data.width) return true;
+                const headings = document.querySelectorAll('.campaign-columns > span');
+                const cells = line.querySelector('.campaign-row').children;
+                if (heading.width && !Array.from(cells).every((cell,i) =>
+                    Math.abs(cell.getBoundingClientRect().left - headings[i].getBoundingClientRect().left) <= 1)) return false;
+                return controls.right <= list.right && controls.left >= data.right && buttons.every(button => {
+                    const icon = button.getBoundingClientRect();
+                    return icon.left >= controls.left && icon.right <= controls.right &&
+                        Math.abs(icon.top + icon.height / 2 - data.top - data.height / 2) <= 1;
+                });
+            });
+        }), `action column is misaligned at ${width}`);
         await page.screenshot({ path: resolve(qaDir, `console-dashboard-${width}.png`), fullPage: true });
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -187,7 +235,7 @@ try {
     });
     await page.locator('.duplicate-creative').click();
     await drafts.nth(1).locator('#creative-1-nwc').waitFor();
-    assert.equal(await drafts.nth(1).locator('[name="nwc"]').inputValue(), '');
+    assert.equal(await drafts.nth(1).locator('[name="nwc"]').inputValue(), 'nostr+walletconnect://must-be-cleared');
     assert.equal(await drafts.nth(1).locator('[data-field="payloadImage"]').evaluate(el=>el.files[0].name), 'draft.png');
     await drafts.nth(1).locator('.remove-creative').click();
     await page.locator('#add-creative').click();

@@ -6,8 +6,8 @@ export default function showError(view, error) {
         return;
     }
     if(!error||error==""){
+        errorEl.textContent = '';
         errorEl.style.display = 'none';
-     
     } else{
         errorEl.textContent = error.message || error.toString();
         errorEl.style.display = 'block';

@@ -42,12 +42,17 @@ import java.util.Objects;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.ngengine.blossom4j.BlossomPool;
+import org.ngengine.nostr4j.NostrFilter;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
+import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
+import org.ngengine.nostr4j.pool.fetchpolicy.NostrWaitForEventFetchPolicy;
+import org.ngengine.nostr4j.proto.NostrMessageAck;
 import org.ngengine.nostr4j.utils.UniqueId;
 import org.ngengine.nostrads.client.AdNetwork;
 import org.ngengine.nostrads.client.advertiser.AdvertiserClient;
 import org.ngengine.nostrads.protocol.AdBidEvent;
+import org.ngengine.nostrads.protocol.AdBidFilter;
 import org.ngengine.nostrads.protocol.types.AdActionType;
 import org.ngengine.nostrads.protocol.types.AdMimeType;
 import org.ngengine.nostrads.protocol.types.AdSize;
@@ -59,6 +64,7 @@ import org.ngengine.nostrads.types.ConsoleDataCallback;
 import org.ngengine.nostrads.types.Nip01Callback;
 import org.ngengine.nostrads.types.PublicKeyCallback;
 import org.ngengine.nostrads.types.UploadCallback;
+import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.teavm.TeaVMJsConverter;
 import org.teavm.jso.JSExport;
@@ -217,7 +223,7 @@ public class AdvertiserClientWrapper extends NostrAds {
                 // Call client
                 advClient
                     .newBid(
-                        null,
+                        bid.getAdId(),
                         description,
                         context,
                         categoriesList,
@@ -245,18 +251,29 @@ public class AdvertiserClientWrapper extends NostrAds {
                         return advClient
                             .publishBid(bidEvent)
                             .then(r -> {
+                                requireAccepted(r);
                                 callback.accept(TeaVMJsConverter.toJSObject(bidEvent.toMap()), null);
                                 return null;
                             });
                     })
                     .catchException(err -> {
-                        logger.log(Level.SEVERE, "Error publishing bid" + err.getCause());
                         callback.accept(null, err.getMessage());
                     });
             } catch (Exception error) {
                 callback.accept(null, error.getMessage());
             }
         });
+    }
+
+    private static void requireAccepted(List<AsyncTask<NostrMessageAck>> results) {
+        for (AsyncTask<NostrMessageAck> task : results) {
+            try {
+                if (task.await().getStatus() == NostrMessageAck.Status.SUCCESS) return;
+            } catch (Exception ignored) {
+                // A failed relay does not invalidate another relay's acknowledgement.
+            }
+        }
+        throw new IllegalStateException("No relay accepted the change. Check your relays and retry.");
     }
 
     private AdBidEvent ownedBid(String eventJson) throws Exception {
@@ -273,20 +290,22 @@ public class AdvertiserClientWrapper extends NostrAds {
         return NGEPlatform.get().fromJSON(signer.decrypt(encrypted, bid.getDelegate()).await(), Map.class);
     }
 
-    /** Return only the daily limit. A duplicate needs its own wallet authorization and confirmation secret. */
+    /** Recover editable payment fields only from a verified bid owned by the current signer. */
     @JSExport
-    public void getCreativeBudget(String eventJson, ConsoleDataCallback callback) {
+    public void getCreativeSettings(String eventJson, ConsoleDataCallback callback) {
         ctx.run(() -> {
             try {
-                Object value = readDelegateSettings(ownedBid(eventJson)).get("dailyBudget");
+                Map<String, Object> settings = readDelegateSettings(ownedBid(eventJson));
+                Object value = settings.get("dailyBudget");
                 if (!(value instanceof Number)) throw new IllegalArgumentException("Missing daily budget");
                 double amount = ((Number) value).doubleValue();
                 if (amount <= 0 || amount > 9007199254740991D || Math.rint(amount) != amount) {
                     throw new IllegalArgumentException("Invalid daily budget");
                 }
-                callback.accept(TeaVMJsConverter.toJSObject(Map.of("dailyMsats", amount)), null);
+                String nwc = (String) settings.get("nwc");
+                callback.accept(TeaVMJsConverter.toJSObject(Map.of("dailyMsats", amount, "nwc", nwc)), null);
             } catch (Exception error) {
-                callback.accept(null, "Could not read the daily budget. Set a limit for the new creative.");
+                callback.accept(null, "Could not read the payment settings. Enter the wallet and budget again.");
             }
         });
     }
@@ -316,6 +335,7 @@ public class AdvertiserClientWrapper extends NostrAds {
                 advClient
                     .cancelBid(eventId, "cancelled")
                     .then(r -> {
+                        requireAccepted(r);
                         callback.accept(null);
                         return null;
                     })
@@ -329,28 +349,168 @@ public class AdvertiserClientWrapper extends NostrAds {
         });
     }
 
+    private static final int APP_DATA = 30078;
+
+    private static void checkKey(String key) {
+        if (key == null || !key.matches("nostrads:(demo|live):(draft|file):[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Invalid private campaign key");
+        }
+    }
+
+    /**
+     * Store private application data for the current advertiser. Replacing a draft with
+     * an empty, signed record retires it without requiring future decryption prompts.
+     */
     @JSExport
-    public void listBids(BidsCallback callback) throws Exception {
+    public void savePrivate(String key, String data, double previous, ConsoleDataCallback callback) {
         ctx.run(() -> {
             try {
                 init();
-                advClient
-                    .listBids()
-                    .then(l -> {
-                        JSObject bids[] = new JSObject[l.size()];
-                        for (int i = 0; i < l.size(); i++) {
-                            SignedNostrEvent ev = l.get(i);
-                            bids[i] = TeaVMJsConverter.toJSObject(ev.toMap());
-                        }
-                        callback.accept(bids, null);
-                        return null;
-                    })
-                    .catchException(err -> {
-                        logger.log(Level.SEVERE, "Error listing bids", err);
-                        callback.accept(null, err.getMessage());
-                    });
+                checkKey(key);
+                NostrPublicKey owner = signer.getPublicKey().await();
+                long now = Instant.now().getEpochSecond();
+                long created = Math.max(now, (long) previous + 1);
+                if (created > now + 60) throw new IllegalStateException("Check your clock");
+                // Verify the NIP-44 v2 envelope before giving the result to the signer.
+                String encrypted = "";
+                if (!Objects.requireNonNull(data).isEmpty()) {
+                    encrypted = signer.encrypt(data, owner).await();
+                    if (
+                        encrypted == null ||
+                        encrypted.equals(data) ||
+                        NGEPlatform.get().base64decodeBuffer(encrypted).get(0) != 2
+                    ) {
+                        throw new IllegalStateException("NIP-44 encryption failed");
+                    }
+                }
+                UnsignedNostrEvent draft = new UnsignedNostrEvent()
+                    .withKind(APP_DATA)
+                    .withTag("d", key)
+                    .withTag("t", key.substring(0, key.lastIndexOf(':')))
+                    .withContent(encrypted)
+                    .createdAt(Instant.ofEpochSecond(created));
+                SignedNostrEvent signed = signer.sign(draft).await();
+                if (
+                    !signed.getPubkey().equals(owner) ||
+                    !signed.verify() ||
+                    !encrypted.equals(signed.getContent()) ||
+                    signed.getKind() != APP_DATA ||
+                    !key.equals(signed.getFirstTagFirstValue("d")) ||
+                    !key.substring(0, key.lastIndexOf(':')).equals(signed.getFirstTagFirstValue("t")) ||
+                    signed.getCreatedAt().getEpochSecond() != created
+                ) throw new IllegalStateException("Invalid signed draft");
+                try {
+                    requireAccepted(pool.publish(signed).compose(AsyncTask::allSettled).await());
+                } catch (Exception error) {
+                    callback.accept(null, "No relay confirmed the private save. Check your relay settings and retry.");
+                    return;
+                }
+                callback.accept(TeaVMJsConverter.toJSObject(signed.toMap()), null);
             } catch (Exception error) {
-                callback.accept(null, error.getMessage());
+                callback.accept(null, "Private save failed. Check your signer’s NIP-44 support and retry.");
+            }
+        });
+    }
+
+    @JSExport
+    public void openPrivate(String eventJson, ConsoleDataCallback callback) {
+        ctx.run(() -> {
+            try {
+                init();
+                SignedNostrEvent event = new SignedNostrEvent(NGEPlatform.get().fromJSON(eventJson, Map.class));
+                NostrPublicKey owner = signer.getPublicKey().await();
+                checkKey(event.getFirstTagFirstValue("d"));
+                if (event.getKind() != APP_DATA || !owner.equals(event.getPubkey()) || !event.verify()) {
+                    throw new IllegalArgumentException("Invalid private campaign");
+                }
+                String data = signer.decrypt(event.getContent(), owner).await();
+                callback.accept(TeaVMJsConverter.toJSObject(Map.of("data", data)), null);
+            } catch (Exception error) {
+                callback.accept(null, "Could not unlock private campaign data with this signer.");
+            }
+        });
+    }
+
+    /**
+     * Stream verified results to the dashboard while slower relays are still catching up.
+     * The final callback reports the complete snapshot collected within the query window.
+     */
+    private void listOwnedEvents(
+        NostrPublicKey owner,
+        NostrFilter filter,
+        int kind,
+        BidCallback onEvent,
+        BidsCallback callback
+    ) {
+        NostrWaitForEventFetchPolicy policy = NostrWaitForEventFetchPolicy.get(
+            event -> {
+                if (!owner.equals(event.getPubkey()) || event.getKind() != kind) return false;
+                if (onEvent != null) onEvent.accept(TeaVMJsConverter.toJSObject(event.toMap()), null);
+                return true;
+            },
+            -1,
+            true,
+            Duration.ofSeconds(6)
+        );
+        pool
+            .fetch(List.of(filter), policy)
+            .then(events -> {
+                JSObject[] result = events
+                    .stream()
+                    .map(event -> TeaVMJsConverter.toJSObject(event.toMap()))
+                    .toArray(JSObject[]::new);
+                callback.accept(result, null);
+                return null;
+            })
+            .catchException(error -> callback.accept(null, "Could not refresh advertiser data."));
+    }
+
+    @JSExport
+    public void listPrivate(String scope, String[] keys, BidsCallback callback) {
+        ctx.run(() -> {
+            try {
+                init();
+                NostrPublicKey owner = signer.getPublicKey().await();
+                if (!scope.matches("nostrads:(live|demo):(draft|file)")) throw new IllegalArgumentException();
+                NostrFilter filter = new NostrFilter().withKind(APP_DATA).withAuthor(owner).withTag("t", scope);
+                if (keys.length > 0) filter.withTag("d", keys);
+                listOwnedEvents(owner, filter, APP_DATA, null, callback);
+            } catch (Exception error) {
+                callback.accept(null, "Could not refresh private campaigns.");
+            }
+        });
+    }
+
+    /**
+     * A relay may still return the bid after another relay accepted its withdrawal.
+     * Only consider deletion requests by this advertiser for the bidding event kind.
+     */
+    @JSExport
+    public void listWithdrawals(BidCallback onEvent, BidsCallback callback) {
+        ctx.run(() -> {
+            try {
+                init();
+                NostrPublicKey owner = signer.getPublicKey().await();
+                NostrFilter filter = new NostrFilter()
+                    .withKind(5)
+                    .withAuthor(owner)
+                    .withTag("k", String.valueOf(AdBidEvent.KIND));
+                listOwnedEvents(owner, filter, 5, onEvent, callback);
+            } catch (Exception error) {
+                callback.accept(null, "Could not refresh withdrawals.");
+            }
+        });
+    }
+
+    @JSExport
+    public void listBids(BidCallback onEvent, BidsCallback callback) {
+        ctx.run(() -> {
+            try {
+                init();
+                NostrPublicKey owner = signer.getPublicKey().await();
+                listOwnedEvents(owner, new AdBidFilter().withAuthor(owner), AdBidEvent.KIND, onEvent, callback);
+            } catch (Exception error) {
+                callback.accept(null, "Could not load bids.");
             }
         });
     }

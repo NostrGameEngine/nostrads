@@ -1,7 +1,7 @@
 import NostrAds from '../nostr-ads.js';
 import {getConfig, getRelays} from './options.js';
 import {safeLinkUrl} from '../ad-render.js';
-import {confirmationEndpoint} from './click-confirmation.js?v=7';
+import {confirmationEndpoint} from './click-confirmation.js?v=8';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,
@@ -199,9 +199,9 @@ export async function setupDelegates(view, lifecycle) {
     retry.addEventListener('click', () => update(true));
     input.addEventListener('input', update);
     input.addEventListener('change', update);
-    update();
+    const initial = update();
     status.textContent = 'Loading delegates…';
-    loadDelegateDirectory().then(events => {
+    const directory = loadDelegateDirectory().then(events => {
         if (!lifecycle.active) return;
         for (const event of events) accept(event);
         status.textContent = candidates.size ? '' : 'No delegates found on these relays. You can enter a public key below.';
@@ -214,6 +214,7 @@ export async function setupDelegates(view, lifecycle) {
         catch (_) { return null; }
     }
     return {
+        ready: () => getProfile(input.value.trim().toLowerCase()) ? Promise.resolve() : Promise.all([initial, directory]),
         isChecking: () => Boolean(pending),
         getProfile,
         getSelectedProfile: () => getProfile(input.value.trim().toLowerCase()),

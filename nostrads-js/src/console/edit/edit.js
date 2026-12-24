@@ -2,13 +2,17 @@ import { getSession, createClient } from '../components/session.js';
 import { getRelays, getBlossomEndpoints } from '../components/options.js';
 
 import showError from '../components/error.js';
-import { saveAd, deleteAd, getAds } from '../components/adstore.js';
-import { campaignIdentity, campaignName, newCampaignId, openCreative, groupCampaigns } from '../components/campaigns.js';
-import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=7';
-import { lookupConfirmationEndpoint } from '../components/delegates.js?v=7';
-import { createCreative } from './creative.js?v=7';
+import { saveAd, deleteAd } from '../components/adstore.js';
+import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js';
+import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=8';
+import { lookupConfirmationEndpoint } from '../components/delegates.js?v=8';
+import { createCreative } from './creative.js?v=8';
+
+import {bidContext, paymentSettings, loadCampaigns, invalidateCampaigns, pauseCreatives,
+    restoreDraft, saveDraft, retireDraft, takeStart} from '../components/private-campaigns.js';
 
 function editorContext(params) {
+    if (params.has('campaign')) return {mode:'campaign', id:params.get('campaign')};
     const modes = ['see', 'edit', 'add', 'duplicate'].filter((mode) => params.has(mode));
     if (!modes.length) return { mode: 'new', event: {}, content: {} };
     if (modes.length !== 1) throw new Error('Invalid editor mode.');
@@ -17,15 +21,7 @@ function editorContext(params) {
     if (event.kind !== 30100 || event.pubkey !== getSession()?.pubkey || !/^[0-9a-f]{64}$/.test(event.id)) {
         throw new Error('Open a creative from your account.');
     }
-    const content = JSON.parse(event.content);
-    const campaign = campaignIdentity(event, content.description);
-    if (content.click_confirmation && mode !== 'see') {
-        const target = new URL(content.link);
-        target.searchParams.delete('nostrads_offer');
-        target.searchParams.delete('nostrads_creative');
-        content.link = target.href;
-    }
-    return { mode, event, content, campaign, live: params.get('isLive') === 'true' };
+    return bidContext(event,mode,params.get('isLive') === 'true');
 }
 
 async function loadTaxonomy() {
@@ -44,6 +40,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
     const context = editorContext(params);
     const {event: source, live} = context;
     let mode = context.mode;
+    const whole = mode === 'campaign';
     const editable = mode !== 'see';
     const canAppend = () => editable && mode !== 'edit';
     const form = view.querySelector('#adForm');
@@ -55,6 +52,10 @@ export function mountEditor(view, params = new URLSearchParams()) {
     const submit = form.querySelector('#submit');
     const add = form.querySelector('#add-creative');
     const append = form.querySelector('#append-creative');
+    const save = form.querySelector('#save-campaign');
+    const toggle = form.querySelector('#toggle-campaign');
+    const message = form.querySelector('#campaign-action-status');
+    function inform(text) { message.textContent = text; message.hidden = !text; }
     const loading = document.createElement('p');
     loading.setAttribute('role', 'status');
     loading.textContent = 'Loading campaign editor…';
@@ -82,29 +83,32 @@ export function mountEditor(view, params = new URLSearchParams()) {
         form, async event => (await getClient()).getConfirmationSetup(event), lookupConfirmationEndpoint
     );
 
+    function ensureCurrent() {
+        if (!current()) throw new Error('The active account changed.');
+    }
+
     async function restoreCampaign() {
-        const saved = await getAds();
-        let bids = [];
-        let failed = false;
-        try {
-            bids = await (await getClient()).list();
-        } catch (_) {
-            failed = true;
-        }
+        const {groups, failed} = await loadCampaigns();
         if (!current()) return;
-        const groups = groupCampaigns(account.pubkey, failed ? saved : [], bids);
         const group = groups.find(group => group.id === context.campaign.id);
         const siblings = (group?.creatives || [])
-            .filter(item => item.status !== 'expired' && item.event.id !== source.id)
+            .filter(item => item.event && (item.live || (failed && item.status === 'local')) &&
+                item.status !== 'expired' && item.event.id !== source.id)
             .map(item => item.event);
-        // Prefer the relay copy and keep the selected creative first in server setup.
-        const original = group?.creatives.find(item => item.event.id === source.id);
-        if (mode !== 'edit' && original?.status !== 'expired' && (original || live || mode === 'see')) {
-            siblings.unshift(original?.event ?? source);
+        if (mode !== 'edit' && (live || mode === 'see' || group?.creatives.some(item => item.event?.id === source.id))) {
+            siblings.unshift(source);
         }
         confirmation.restore(siblings, failed);
         refresh();
     }
+
+    function groupIdentity() {
+        return campaign ?? {id:newCampaignId(), name:campaignName(name.value.trim() || cards[0].field('description').value)};
+    }
+
+    function activeCards() { return cards.filter(card => card.live && (card.published || card.replaces)); }
+
+    function pausedCards() { return cards.filter(card => !card.published && card.stored?.data.paused); }
 
     function refresh() {
         let totalMsats = 0;
@@ -114,13 +118,25 @@ export function mountEditor(view, params = new URLSearchParams()) {
             const size = value('size').replace('x', '×');
             const title = value('description').trim();
             const daily = Number(value('dailyBudget'));
-            totalMsats += Math.round(daily * 1000);
+            if (!whole || !card.published) totalMsats += Math.round(daily * 1000);
+            card.order = index;
             card.view.querySelector('.creative-title').textContent =
                 `Creative ${index + 1}` + (title ? ' · ' + title : '');
             card.view.querySelector('.creative-info').textContent =
                 [value('mimeType').startsWith('text/') ? 'Text' : 'Image', size,
                     daily ? daily + ' sats/day' : ''].filter(Boolean).join(' · ');
-            card.remove.hidden = !canAppend() || card.published || cards.length < 2;
+            card.remove.hidden = !canAppend() || card.published || Boolean(card.replaces) || (cards.length < 2 && !card.stored);
+            const state = card.view.querySelector('.creative-state');
+            const control = card.view.querySelector('.toggle-creative');
+            const edit = card.view.querySelector('.edit-creative');
+            edit.hidden = !editable || !card.published;
+            control.hidden = !editable || !(card.published && card.live || !card.published && card.stored && !card.replaces);
+            control.textContent = card.published ? 'Pause' : card.stored?.data.paused ? 'Resume' : 'Start';
+            if (!card.published && card.stored) {
+                state.hidden = false;
+                state.dataset.state = card.stored.data.paused ? 'paused' : 'draft';
+                state.textContent = card.replaces ? 'Draft changes to live ad' : card.stored.data.paused ? 'Paused' : 'Draft';
+            }
         });
         form.querySelector('#creative-count').textContent = cards.length;
         const count = cards.length;
@@ -128,12 +144,22 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const total = (totalMsats / 1000).toLocaleString('en-US', {maximumFractionDigits: 3});
         summary.textContent = count > 1 ? `${count} creatives · Combined daily budget ${total} sats`
             : `Bid ${bid} ${Number(bid) === 1 ? "sat" : "sats"} per click` + (editable ? ` · Daily budget ${total} sats` : '');
-        if (editable && remaining < count) {
+        if (editable && remaining < count && !whole) {
             summary.textContent = `${count - remaining} of ${count} published · ` + summary.textContent;
         }
+        if (whole && remaining === 0) summary.textContent = count + (count === 1 ? ' creative' : ' creatives');
+        else if (whole) summary.textContent = remaining + ' ready to edit · ' + total + ' sats/day in drafts';
         submit.hidden = !editable || remaining === 0;
+        save.hidden = submit.hidden;
+        const running = activeCards().length;
+        const paused = pausedCards().length;
+        const fullCampaign = whole || mode === 'new' && campaign && !remaining;
+        toggle.hidden = !fullCampaign || !(running || paused);
+        toggle.textContent = running ? 'Pause campaign' : 'Resume campaign';
         submit.textContent = mode === 'edit' ? (live ? 'Publish replacement' : 'Republish creative')
-            : remaining < count ? 'Publish remaining' : campaign && count === 1 ? 'Publish creative' : 'Publish campaign';
+            : paused && remaining === paused ? 'Save and resume'
+            : remaining < count && !whole ? 'Publish remaining'
+            : campaign && count === 1 && !whole ? 'Publish creative' : 'Save and publish';
         add.hidden = mode === 'edit';
         append.hidden = !canAppend();
         confirmation.refresh(cards);
@@ -143,36 +169,74 @@ export function mountEditor(view, params = new URLSearchParams()) {
         busy = value;
         list.inert = value;
         name.disabled = value || Boolean(campaign);
-        for (const button of [add, append, submit]) button.disabled = value;
+        for (const button of [add, append, submit, save, toggle]) button.disabled = value;
     }
 
-    async function originalBudget() {
+    async function saveOnly() {
+        if (!current() || busy) return;
+        setBusy(true);
+        showError(view, null);
+        const group = groupIdentity();
         try {
-            return (await (await getClient()).getCreativeBudget(source)).dailyMsats;
-        } catch (_) {
-            // A signer may decline decryption. Keep the public fields editable.
-            return null;
+            const ads = await getClient();
+            for (const card of cards.filter(card => !card.published)) {
+                ensureCurrent();
+                inform('Saving encrypted draft…');
+                await saveDraft(ads, group, card);
+                campaign = group;
+                name.value = group.name;
+                delete card.view.dataset.edited;
+            }
+            if (current()) inform('Saved privately on your relays. Live ads are unchanged.');
+        } catch (error) {
+            inform('');
+            if (current()) showError(view, error);
+        } finally {
+            if (current()) { setBusy(false); refresh(); }
         }
+    }
+
+    async function pause(selected) {
+        if (busy || !current() || !selected.length) return;
+        showError(view, null);
+        if (cards.some(card => !card.published && card.replaces)) {
+            showError(view, 'Finish editing the live creative before pausing this campaign.');
+            return;
+        }
+        if (cards.some(card => !card.published && (!card.stored || card.view.dataset.edited))) {
+            showError(view, 'Save your changes before pausing.');
+            return;
+        }
+        if (!confirm(`Pause ${selected.length} active creative(s)? An encrypted copy will be saved before withdrawal.`)) return;
+        setBusy(true);
+        try {
+            inform('Saving private copies and withdrawing active ads…');
+            const targets = selected.map(card => ({
+                event:card.publishedEvent, status:'published', stored:card.stored
+            }));
+            try {
+                await pauseCreatives(await getClient(), targets, ensureCurrent);
+            } finally {
+                selected.forEach((card, index) => { card.stored = targets[index].stored; });
+            }
+            if (current()) location.hash = 'campaigns';
+        } catch (error) {
+            inform('');
+            if (current()) showError(view, 'Pause incomplete. Refresh your campaigns before retrying. ' + error.message);
+        } finally { if (current()) setBusy(false); }
     }
 
     async function keepOriginal(card) {
         if (card.published) return openCreative(card.publishedEvent, 'duplicate');
         setBusy(true);
         try {
-            const daily = card.field('dailyBudget');
-            if (!daily.value) {
-                const dailyMsats = await originalBudget();
-                if (!current()) return;
-                if (dailyMsats) daily.value = String(dailyMsats / 1000);
-            }
+            card.keepOriginal();
+            card.live = false;
             // Keep the edits in place. Reloading must also open a copy, never a replacement.
             const params = new URLSearchParams({duplicate: encodeURIComponent(JSON.stringify(source))});
             history.replaceState(history.state, '', '#edit?' + params);
             mode = 'duplicate';
             if (live) confirmation.include(source);
-            const wallet = card.field('nwc');
-            wallet.value = wallet.defaultValue;
-            wallet.dispatchEvent(new Event('input'));
             card.duplicate.textContent = 'Duplicate creative';
             const note = card.view.querySelector('[data-field="duplicate-note"]');
             note.textContent = 'Publishing this copy will leave the original creative unchanged. Check the wallet connection before publishing.';
@@ -183,58 +247,80 @@ export function mountEditor(view, params = new URLSearchParams()) {
         }
     }
 
-    async function addCard(initial = false, original = null) {
-        if (!current() || busy) return;
-        if (!initial && !canAppend()) return;
-        setBusy(true);
+    async function mountCard(props, replace = null, previous = null) {
         const card = createCreative(template, sequence++);
-        const previous = cards.at(-1);
         try {
-            const props = initial ? context : {
-                mode: original ? 'duplicate' : 'new', event: {}, content: {}, draft: original?.view,
-            };
-            await card.initialize(props, taxonomy, original ? null : previous);
-            if (!current()) {
-                card.dispose();
-                return;
-            }
-            card.duplicate.addEventListener('click', () => {
-                if (!current() || busy) return;
-                if (!editable) return openCreative(source, 'duplicate');
-                if (mode === 'edit') return keepOriginal(card);
-                addCard(false, card);
-            });
-            if (mode === 'edit') card.duplicate.textContent = 'Save as a new creative';
-            card.remove.addEventListener('click', () => {
-                if (busy || card.published || cards.length < 2) return;
-                if (card.view.dataset.edited && !confirm('Remove this draft creative?')) return;
+            await card.initialize(props, taxonomy, previous);
+            ensureCurrent();
+        } catch (error) {
+            card.dispose();
+            throw error;
+        }
+        card.live = props.live && !['duplicate','add'].includes(props.mode) &&
+            Number((props.source || props.event).tags?.find(tag => tag[0] === 'expiration')?.[1] || Infinity) > Date.now()/1000;
+        card.view.querySelector('.edit-creative').onclick = () => addCard(card, true);
+        card.view.querySelector('.toggle-creative').onclick = () => card.published ? pause([card]) : publish(null,[card]);
+        card.duplicate.addEventListener('click', () => {
+            if (!current() || busy) return;
+            if (!editable) return openCreative(source, 'duplicate');
+            if (mode === 'edit') return keepOriginal(card);
+            addCard(card);
+        });
+        if (mode === 'edit') card.duplicate.textContent = 'Save as a new creative';
+        card.remove.addEventListener('click', async () => {
+            if (busy || card.published || card.replaces) return;
+            if ((card.stored || card.view.dataset.edited) && !confirm('Remove this draft creative?')) return;
+            setBusy(true);
+            try {
+                if (card.stored) await retireDraft(await getClient(), card.stored);
+                ensureCurrent();
                 form.querySelector('#confirmation-setup').after(errorBox);
                 cards.splice(cards.indexOf(card), 1);
                 card.dispose();
                 card.view.remove();
                 showError(view, null);
-                refresh();
+                if (!cards.length) { location.hash = 'campaigns'; return; }
                 if (cards.length === 1) cards[0].view.open = true;
-            });
-            card.view.addEventListener('input', () => {
-                card.view.dataset.edited = 'true';
                 refresh();
-            });
-            card.view.addEventListener('change', refresh);
+            } catch (error) { if (current()) showError(view,error); }
+            finally { if (current()) setBusy(false); }
+        });
+        const edited = () => {
+            card.view.dataset.edited = 'true';
+            inform('');
+            refresh();
+        };
+        card.view.addEventListener('input', edited);
+        card.view.addEventListener('change', edited);
+        if (replace) {
+            cards[cards.indexOf(replace)] = card;
+            replace.view.replaceWith(card.view);
+            confirmation.exclude(replace.publishedEvent.id);
+            replace.dispose();
+        } else {
             cards.push(card);
             list.append(card.view);
-            refresh();
-            if (!initial) {
-                for (const other of cards) other.view.open = other === card;
-                card.view.scrollIntoView({block: 'start'});
-            }
-        } catch (error) {
-            card.dispose();
-            if (initial) throw error;
-            if (current()) showError(view, error);
-        } finally {
-            if (current()) setBusy(false);
         }
+        return card;
+    }
+
+    async function addCard(original, replace = false) {
+        if (!current() || busy || !canAppend()) return;
+        setBusy(true);
+        try {
+            let props = {mode:'new',event:{},content:{}};
+            if (original?.published) {
+                props = bidContext(original.publishedEvent,replace ? 'edit' : 'duplicate',replace && original.live);
+                Object.assign(props, await paymentSettings(await getClient(), original.publishedEvent));
+            } else if (original) {
+                props = {mode:'duplicate', event:{}, content:{}, draft:original.snapshot()};
+            }
+            const card = await mountCard(props, replace ? original : null, original ? null : cards.at(-1));
+            refresh();
+            for (const other of cards) other.view.open = other === card;
+            focusCard(card);
+        } catch (error) { if (current()) showError(view,error); }
+        finally { if (current()) setBusy(false); }
     }
 
     function focusCard(card) {
@@ -242,78 +328,87 @@ export function mountEditor(view, params = new URLSearchParams()) {
         card.view.scrollIntoView({block: 'start'});
     }
 
-    async function publish(event) {
-        event.preventDefault();
+    async function publish(event, selectedCards) {
+        event?.preventDefault();
         if (!editable || !current() || busy || submit.hidden) return;
-        const drafts = cards.filter(card => !card.published);
+        const ready = cards.filter(card => !card.published && !card.stored?.data.paused);
+        const drafts = selectedCards || (ready.length ? ready : pausedCards());
         if (!drafts.length) return;
         showError(view, null);
-        const invalid = form.querySelector(':invalid');
+        inform('');
+        const invalid = drafts.map(card => card.view.querySelector(':invalid')).find(Boolean);
         if (invalid) {
-            for (let parent = invalid.closest('details'); parent; parent = parent.parentElement.closest('details')) {
-                parent.open = true;
-            }
+            for (let parent = invalid.closest('details'); parent; parent = parent.parentElement.closest('details')) parent.open = true;
             invalid.reportValidity();
             return;
         }
+        if (drafts.some(card => card.stored?.data.paused) && !confirm(
+            'Resume with new signed bids? Daily budgets restart. Update server confirmation settings for ads that require them.'
+        )) return;
         setBusy(true);
         let selected;
         try {
-            // Validate every draft before asking the signer to publish the first one.
+            const ads = await getClient();
             for (const card of drafts) {
                 selected = card;
                 await card.validate();
-                if (!current()) return;
+                ensureCurrent();
             }
-            const group = campaign ?? {
-                id: newCampaignId(),
-                name: campaignName(name.value.trim() || cards[0].field('description').value),
-            };
-            const ads = await getClient();
+            const group = groupIdentity();
             for (const card of drafts) {
-                if (!current()) return;
+                ensureCurrent();
                 selected = card;
                 submit.textContent = 'Publishing ' + (cards.indexOf(card) + 1) + ' of ' + cards.length + '…';
                 const data = await card.prepare(ads);
-                if (!current()) return;
-                const signed = await ads.publish({...data, campaignId: group.id, campaignName: group.name});
-                if (!current()) return;
-
-                // Each relay publication is independent. A retry must skip accepted bids.
+                ensureCurrent();
+                await saveDraft(ads,group,card,data.mimeType.startsWith('image/') ? data.payload : null);
+                ensureCurrent();
                 campaign = group;
                 name.value = group.name;
-                confirmation.publish(card.markPublished(signed), mode === 'edit' ? source.id : null);
+                const signed = await ads.publish({...data,adId:card.stored.data.adId,campaignId:group.id,campaignName:group.name});
+                ensureCurrent();
+                const previous = card.replaces;
+                const wasLive = card.live;
+                const record = card.stored;
+                card.savedFile = null;
+                card.live = true;
+                confirmation.publish(card.markPublished(signed), previous?.id);
+                invalidateCampaigns();
                 await saveAd(signed);
-                if (!current()) return;
-                if (mode === 'edit') {
-                    if (live) await ads.cancel(source.id);
-                    await deleteAd(source.id);
+                ensureCurrent();
+                if (previous) {
+                    if (wasLive) await ads.cancel(previous.id);
+                    await deleteAd(previous.id);
                 }
+                if (record?.data.paused) await deleteAd(record.data.paused.id);
+                await retireDraft(ads, record);
+                card.stored = null;
             }
             if (!current()) return;
             if (drafts.some(card => card.confirmation.enabled)) {
                 for (const card of cards) card.view.open = false;
                 refresh();
                 confirmation.show();
-            } else location.hash = 'campaigns';
+            } else if (!cards.some(card => !card.published)) location.hash = 'campaigns';
+            else inform('Creative published. Your other drafts are unchanged.');
         } catch (error) {
             if (!current()) return;
             const prefix = selected && cards.length > 1 ? `Creative ${cards.indexOf(selected) + 1} · ` : '';
-            showError(view, prefix + (error.message || String(error)));
+            showError(view, prefix + (selected?.published ? 'Published, but cleanup is incomplete. Refresh before retrying. ' : '') +
+                (error.message || String(error)));
             if (selected) {
                 selected.view.querySelector('summary').after(errorBox);
                 focusCard(selected);
             }
         } finally {
-            if (current()) {
-                setBusy(false);
-                refresh();
-            }
+            if (current()) { setBusy(false); refresh(); }
         }
     }
 
     function setupActions() {
         form.addEventListener('submit', publish);
+        save.onclick = saveOnly;
+        toggle.onclick = () => activeCards().length ? pause(activeCards()) : publish(null, pausedCards());
         add.addEventListener('click', () => editable ? addCard() : openCreative(source, 'add'));
         append.addEventListener('click', () => addCard());
         if (campaign) name.value = campaign.name;
@@ -323,42 +418,75 @@ export function mountEditor(view, params = new URLSearchParams()) {
         clone.addEventListener('click', () => openCreative(source, 'edit', live));
         const stop = form.querySelector('#cancel');
         stop.hidden = !live;
-        stop.addEventListener('click', async () => {
-            if (!current() || !confirm('Stop this creative? Other creatives in the campaign will keep running.')) return;
-            try {
-                await (await getClient()).cancel(source.id);
-                if (!current()) return;
-                await saveAd(source);
-                if (current()) location.hash = 'campaigns';
-            } catch (error) {
-                if (current()) showError(view, error);
-            }
-        });
+        stop.textContent = 'Pause creative';
+        stop.onclick = () => pause([cards[0]]);
         const remove = form.querySelector('#delete');
         remove.hidden = live;
         remove.addEventListener('click', async () => {
             if (!current() || !confirm("Remove this device's saved copy? This does not delete the creative from relays.")) return;
             await deleteAd(source.id);
+            invalidateCampaigns();
             if (current()) location.hash = 'campaigns';
         });
     }
 
     setupActions();
+    async function openGroup() {
+        const {groups,failed,privateFailed} = await loadCampaigns();
+        ensureCurrent();
+        const group = groups.find(group => group.id === context.id);
+        if (!group) throw new Error('Campaign not found. Check your account and relay settings.');
+        campaign = {id:group.id,name:group.name};
+        name.value = group.name;
+        const request = takeStart(group.id);
+        const focus = params.get('focus');
+        const focused = item => focus && (item.event?.id === focus || item.stored?.key === focus);
+        const ordered = group.creatives.slice().sort((a,b) => Number(focused(b)) - Number(focused(a)));
+        const active = [];
+        const start = [];
+        for (const item of ordered) {
+            const props = item.stored && (!item.live || item.edited)
+                ? await restoreDraft(await getClient(),item) : bidContext(item.event,'see',item.live);
+            if (item.edited) Object.assign(props,{replaces:item.event,live:true,source:item.event});
+            if (item.stored) props.stored = item.stored;
+            const card = await mountCard(props);
+            card.savedFile = props.draft?.file;
+            card.view.open = cards.length === 1;
+            if (item.live && !item.edited) active.push(item.event);
+            if (!card.published && !item.edited && request?.revisions.has(item.stored.event.id)) start.push(card);
+        }
+        confirmation.restore(active,failed);
+        if (failed || privateFailed) inform('Some campaign data could not be refreshed. Check your relays and signer.');
+        if (request && (failed || privateFailed || start.length !== request.revisions.size)) {
+            inform('The saved selection changed or could not be verified. Review the campaign before publishing.');
+            return [];
+        }
+        return start;
+    }
+
     loadTaxonomy().then(async data => {
         if (!current()) return;
         taxonomy = data;
-        if (mode === 'duplicate') {
-            context.dailyMsats = await originalBudget();
-            if (!current()) return;
+        let start;
+        if (whole) start = await openGroup();
+        else {
+            if (['duplicate','edit'].includes(mode)) Object.assign(context,await paymentSettings(await getClient(),source));
+            if (context.campaign) confirmation.loading();
+            await mountCard(context);
         }
-        if (context.campaign) confirmation.loading();
-        await addCard(true);
-        if (!current()) return;
+        ensureCurrent();
+        setBusy(false);
+        refresh();
         loading.remove();
         form.hidden = false;
         if (context.campaign) await restoreCampaign();
-    }).catch(() => {
-        if (current()) loading.textContent = 'Could not open this campaign. Refresh the page and try again.';
+        if (start?.length) await publish(null,start);
+    }).catch(error => {
+        if (current()) {
+            const message = error.message || 'Could not open this campaign. Refresh the page and try again.';
+            if (form.hidden) loading.textContent = message;
+            else showError(view,message);
+        }
     });
     return () => {
         active = false;

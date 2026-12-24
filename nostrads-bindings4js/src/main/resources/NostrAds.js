@@ -3,6 +3,10 @@ import * as _Binds from './nostr-ads.js';
 const { AdvertiserClientWrapper, DisplayClientWrapper, generatePrivateKey, getPublicKey, publicKeyToBech32 } = _Binds;
 
 
+const invoke = (start) => new Promise((resolve, reject) => {
+    start((result, error) => error ? reject(new Error(error)) : resolve(result));
+});
+
 const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
     const ads = new AdvertiserClientWrapper(
         relays ?? _Binds.defaultRelays(),
@@ -22,23 +26,17 @@ const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
                 });
             });
         },
-        getCreativeBudget: (event) => new Promise((resolve, reject) => {
-            ads.getCreativeBudget(JSON.stringify(event), (result, error) => error ? reject(new Error(error)) : resolve(result));
-        }),
+        getCreativeSettings: event => invoke(done => ads.getCreativeSettings(JSON.stringify(event), done)),
+        savePrivate: (key, data, previous = 0) => invoke(done => ads.savePrivate(key, data, previous, done)),
+        openPrivate: event => invoke(done => ads.openPrivate(JSON.stringify(event), done)).then(result => result.data),
+        listPrivate: (scope, keys = []) => invoke(done => ads.listPrivate(scope, keys, done)),
+        listWithdrawals: (onEvent = null) => invoke(done => ads.listWithdrawals(onEvent, done)),
         getConfirmationSetup: (event) => new Promise((resolve, reject) => {
             ads.getConfirmationSetup(JSON.stringify(event), (result, error) => error ? reject(new Error(error)) : resolve(result));
         }),
-        cancel: async(eventId) =>{
-            return new Promise((resolve, reject) => {
-                ads.cancelBid(eventId, (err) => {
-                    if (!err) {
-                        resolve();
-                    } else {
-                        reject(err);
-                    }
-                });
-            });
-        },
+        cancel: eventId => new Promise((resolve, reject) => {
+            ads.cancelBid(eventId, error => error ? reject(new Error(error)) : resolve());
+        }),
         getPublicKey: async () => {
             return new Promise((resolve, reject) => {
                 ads.getPublicKey((pubkey, error) => {
@@ -83,18 +81,7 @@ const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
                 });
             });
         },
-        list: async () => {
-            return new Promise((resolve, reject) => {
-                ads.listBids((bids, error) => {
-                    if (!error) {
-                        resolve(bids);
-                    } else {
-                        reject(error);
-                    }
-                });
-            });
-        }
-
+        list: (onEvent = null) => invoke(done => ads.listBids(onEvent, done))
     };
 };
 

@@ -62,6 +62,8 @@ export function groupCampaigns(author, saved, live) {
 
 export function campaignStatus(items) {
     if (items.some((item) => item.status === 'published')) return 'published';
+    if (items.some(item => item.status === 'paused')) return 'paused';
+    if (items.some(item => item.status === 'draft')) return 'draft';
     if (items.some((item) => item.status === 'local')) return 'local';
     return 'expired';
 }

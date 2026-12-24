@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {createCipheriv, createDecipheriv, randomBytes, createHmac, timingSafeEqual} from 'node:crypto';
+import {createHash, createCipheriv, createDecipheriv, randomBytes, createHmac, timingSafeEqual} from 'node:crypto';
 import {readFile, mkdir} from 'node:fs/promises';
 import {secp256k1, schnorr} from '../../nostrads-bindings4js/node_modules/@noble/curves/esm/secp256k1.js';
 import {chacha20} from '../../nostrads-bindings4js/node_modules/@noble/ciphers/esm/chacha.js';
@@ -49,6 +49,10 @@ const runtime = await browserRuntime();
 let mode = 'nip44_v2', supported = true, budget = {total_budget: 100000, used_budget: 12000, renewal_period: 'never'};
 const methods = [], published = [], campaigns = [];
 const cancelled = new Set();
+const withdrawals = new Map();
+let staleBids = false;
+const privateEvents = new Map();
+let rejectPrivate = false;
 const now = Math.floor(Date.now() / 1000);
 const profile = (privateKey, createdAt, tags, content) => signEvent({kind:0, created_at:createdAt, tags, content:JSON.stringify(content)}, privateKey);
 const delegate = profile(walletKey, now, [['t','nip-ad:delegate']], {
@@ -93,9 +97,18 @@ try {
                     for (const event of additionalDelegates) {
                         if (filter.authors.includes(event.pubkey)) socket.send(JSON.stringify(['EVENT',value,event]));
                     }
+                } else if (filter.kinds?.includes(5)) {
+                    for (const event of withdrawals.values()) {
+                        if (filter.authors?.includes(event.pubkey)) socket.send(JSON.stringify(['EVENT',value,event]));
+                    }
+                } else if (filter.kinds?.includes(30078)) {
+                    for (const event of privateEvents.values()) {
+                        if (filter.authors?.includes(event.pubkey) && filter['#t'].includes(event.tags.find(row=>row[0]==='t')[1]) &&
+                            (!filter['#d'] || filter['#d'].includes(event.tags[0][1]))) socket.send(JSON.stringify(['EVENT',value,event]));
+                    }
                 } else if (filter.kinds?.includes(30100)) {
                     for (const event of campaigns) {
-                        if (!cancelled.has(event.id) && filter.authors?.includes(event.pubkey)) {
+                        if ((staleBids || !cancelled.has(event.id)) && filter.authors?.includes(event.pubkey)) {
                             socket.send(JSON.stringify(['EVENT',value,event]));
                         }
                     }
@@ -106,7 +119,13 @@ try {
             else if (type === 'EVENT') {
                 assert(verifyEvent(value));
                 published.push(value.kind);
+                if (value.kind === 30078 && rejectPrivate) {
+                    socket.send(JSON.stringify(['OK',value.id,false,'restricted: test failure']));
+                    return;
+                }
+                if (value.kind === 30078) privateEvents.set(value.tags.find(tag=>tag[0]==='d')[1],value);
                 if (value.kind === 5) {
+                    withdrawals.set(value.id,value);
                     for (const [name, id] of value.tags) if (name === 'e') cancelled.add(id);
                 }
                 if (value.kind === 30100 && !campaigns.some(event => event.id === value.id)) campaigns.push(value);
@@ -512,17 +531,19 @@ try {
     }, hex(key(1)));
     await page.locator('.campaign-toggle').click();
     assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
-    assert.equal(await page.locator('#local-count').textContent(), '0');
+    assert.equal(await page.locator('#saved-count').textContent(), '0');
     assert.match(await page.locator('.campaign-toggle').textContent(), /Summer collection/);
     assert.match(await page.locator('.campaign-toggle .bid-cell').textContent(), /Varies/);
     await page.screenshot({path:new URL('../build/qa/campaign-group.png',import.meta.url).pathname,fullPage:true});
     await page.locator('#campaign-search').fill('square text');
     assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 1);
     assert.match(await page.locator('.campaign-toggle').textContent(), /1 of 2 creatives/);
-    await page.getByRole('button', {name:'Open Square text creative'}).click();
-    await page.locator('#clone').waitFor();
-    await page.locator('#copy-confirmation-browser:enabled').waitFor();
-    assert.equal(await campaignHTML(), browserSnippet, 'an unconfirmed creative changed the campaign script');
+    const squareRow = page.locator('.campaign-variants .campaign-line').filter({hasText:'Square text creative'});
+    await squareRow.getByRole('button',{name:'Preview creative'}).click();
+    const modal = page.getByRole('dialog',{name:'Ad preview'});
+    assert.match(await modal.locator('[data-field="preview"]').textContent(),/New arrival/);
+    await modal.getByRole('button',{name:'Close ad preview'}).click();
+    assert.equal(await page.locator('#campaign-search').inputValue(),'square text');
     // Hold the editor's first data request so the uninitialized form cannot flash or accept edits.
     const categories = '**/console/data/categories.json';
     let resume;
@@ -533,16 +554,22 @@ try {
     }, {times:1});
     try {
         const pending = page.waitForRequest(categories);
-        await page.locator('#clone').click();
+        await page.getByRole('button',{name:'Edit campaign'}).click();
         await pending;
         assert(await page.locator('#payloadText').isHidden(), 'creative text was editable before restoration');
     } finally {
         resume();
     }
-    await page.getByRole('button', {name:'Publish replacement', exact:true}).waitFor();
-    assert.equal(await page.locator('#payloadText').inputValue(), 'New arrival');
-    await page.locator('#payloadText').fill('Updated text');
-    await page.locator('[name="dailyBudget"]').fill('25');
+    await page.locator('#copy-confirmation-browser:enabled').waitFor();
+    assert.equal(await campaignHTML(), browserSnippet, 'an unconfirmed creative changed the campaign script');
+    const editableSquare = page.locator('.creative').filter({hasText:'Square text creative'});
+    if (!await editableSquare.evaluate(card=>card.open)) await editableSquare.locator('summary').first().click();
+    await editableSquare.locator('.edit-creative').click();
+    await editableSquare.locator('[name="description"]:enabled').waitFor();
+    const squareText = editableSquare.locator('[data-field="payloadText"]');
+    assert.equal(await squareText.inputValue(), 'New arrival');
+    await squareText.fill('Updated text');
+    await editableSquare.locator('[name="dailyBudget"]').fill('25');
     await page.locator('#submit').click();
     await page.locator('#campaign-list').waitFor();
     assert.equal(campaigns.length, 3);
@@ -550,13 +577,13 @@ try {
     assert.deepEqual([...cancelled], [variant.id], 'editing should only cancel the previous version of this creative');
     await page.locator('.campaign-toggle').click();
     assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
-    await page.getByRole('button', {name:'Open Square text creative'}).click();
     page.once('dialog', dialog => dialog.accept());
-    await page.locator('#cancel').click();
+    await squareRow.getByRole('button',{name:'Pause creative'}).click();
+    await page.locator('.campaign-tools [data-action="play"]').first().waitFor();
     await page.locator('.campaign-toggle').click();
     assert.deepEqual([...cancelled], [variant.id, campaigns[2].id]);
     assert.equal(await page.locator('.campaign-variants .published').count(), 1);
-    assert.equal(await page.locator('.campaign-variants .local').count(), 1);
+    assert.equal(await page.locator('.campaign-variants .paused').count(), 1);
     console.log('Creative grouping passed across publication, relay-only recovery, replacement and cancellation.');
     assert.deepEqual(errors,[]);
     const unsafe = '<img src=x onerror="window.delegateInjection=true"><script>window.delegateInjection=true</script>';
@@ -794,7 +821,7 @@ try {
     await page.locator('#payloadText').fill('Edited copy');
     await page.locator('#max-expiry').click();
     const latest = await page.locator('[name="expire_at"]').inputValue();
-    await page.locator('#nwc').fill('invalid');
+    await page.locator('#nwc').fill(config.testmode_config.nwc);
     await page.getByRole('button', {name:'Save as a new creative'}).click();
     await page.getByRole('button', {name:'Publish creative', exact:true}).waitFor();
     assert.match(page.url(), /#edit\?duplicate=/);
@@ -809,5 +836,256 @@ try {
     assert.equal(Number(tag(campaigns.at(-1), 'expiration')), Date.parse(latest) / 1000);
     assert.deepEqual(errors,[]);
     console.log('Multiple drafts, validation, independent setup, partial publication and retry passed.');
+    // Three image creatives, two languages, two categories and one shared wallet.
+    const host = 'https://blossom.primal.net';
+    const uploaded = new Map(), downloads = [];
+    const unavailable = new Set();
+    await page.route('https://**/*',async (route) => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const headers = {'Access-Control-Allow-Origin':'*'};
+        if (url.pathname === '/upload') {
+            if (url.origin !== host) return route.abort();
+            const bytes = request.postDataBuffer();
+            const hash = createHash('sha256').update(bytes).digest('hex');
+            const address = host + '/' + hash + '.png';
+            uploaded.set(address,bytes);
+            return route.fulfill({status:201,contentType:'application/json',headers,body:JSON.stringify({
+                url:address,sha256:hash,size:bytes.length,type:'image/png',uploaded:now
+            })});
+        }
+        if (!uploaded.has(url.href)) return route.abort();
+        downloads.push(url.href);
+        if (unavailable.has(url.href)) return route.fulfill({status:404,headers,body:''});
+        return route.fulfill({status:200,contentType:'image/png',headers,body:uploaded.get(url.href)});
+    });
+    await page.goto(runtime.base+'/src/console/?images#new');
+    page.setDefaultTimeout(9000);
+    const photoCount = campaigns.length;
+    const beforeImages = privateEvents.size;
+    await page.locator('#campaign-name').fill('Three images');
+    await first.locator('[data-pubkey="'+walletPubkey+'"] .delegate-select').click();
+    await fillCreative(first,'Image one','256x256','21');
+    budget = {total_budget:18000, used_budget:0, renewal_period:'never'};
+    const customWallet = connection + '&lud16=test%40example.org';
+    await field(first,'nwc').fill(customWallet);
+    await field(first,'clickConfirmation').check();
+    const files = await page.evaluate(() => ['red','blue','green'].map((color,index)=>{
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = color;
+        ctx.fillRect(0,0,256,256);
+        return canvas.toDataURL('image/png').split(',')[1];
+    }));
+    async function setImage(card,n) {
+        await field(card,'mimeType').selectOption('image/png');
+        await card.locator('[data-field="payloadImage"]').setInputFiles({
+            name:'draft'+n+'.png',mimeType:'image/png',buffer:Buffer.from(files[n],'base64')
+        });
+    }
+    await setImage(first,0);
+    const selectChoice = async (card, name, value) => {
+        const select = field(card,name).locator('..').locator('..');
+        await select.locator('.choices__input--cloned').click();
+        await select.locator('.choices__list--dropdown [data-value="'+value+'"]').click();
+        await page.keyboard.press('Escape');
+    };
+    for (const [name, values] of [['category',['150','151']],['languages',['en','it']]]) {
+        for (const value of values) await selectChoice(first,name,value);
+    }
+    await first.locator('.duplicate-creative').click();
+    await field(second,'description').fill('Image two');
+    await setImage(second,1);
+    await second.locator('.duplicate-creative').click();
+    const third = cards.nth(2);
+    await field(third,'description').fill('Image three');
+    await setImage(third,2);
+    for (const card of [first,second,third]) {
+        assert(await field(card,'clickConfirmation').isChecked());
+        assert.equal(await field(card,'nwc').inputValue(),customWallet);
+        for (const [name,values] of [['category',['150','151']],['languages',['en','it']]]) {
+            const selected = await field(card,name).evaluate(el=>Array.from(el.selectedOptions,o=>o.value).sort());
+            assert.deepEqual(selected,values);
+        }
+        assert.equal(await card.locator('.choices__list--multiple .choices__item').count(),4);
+    }
+    const chips = third.locator('.choices__list--multiple .choices__item');
+    const colors = await chips.evaluateAll(items => items.map(item => {
+        const {backgroundColor,color} = getComputedStyle(item);
+        return [backgroundColor,color];
+    }));
+    for (const [bg,fg] of colors) {
+        assert.equal(bg,'rgb(65, 49, 88)');
+        assert.equal(fg,'rgb(247, 243, 255)');
+    }
+    assert.equal(await third.locator('[data-field="preview"]').isVisible(),true);
+    await cards.evaluateAll(items => items.forEach(item => { item.open = true; }));
+    for (const width of [320,390,600,768,801,1024,1101,1366]) {
+        await page.setViewportSize({width,height:900});
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const overflow = await page.evaluate(() => {
+            const elements = document.querySelectorAll('.creative-tools, .editor-actions, .editor-action-buttons, .creative > summary, [data-field="preview"]');
+            return Array.from(elements).filter(el => {
+                const rect = el.getBoundingClientRect();
+                if (el.dataset.field === 'preview') {
+                    const box = el.parentElement.getBoundingClientRect();
+                    if (Math.abs(rect.left + rect.width / 2 - box.left - box.width / 2) > 1) return true;
+                }
+                return rect.width && (rect.left < -1 || rect.right > innerWidth + 1);
+            }).map(el => [el.className || el.tagName, el.getBoundingClientRect().left, el.getBoundingClientRect().right]);
+        });
+        assert.deepEqual(overflow,[],`editor alignment at ${width}`);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),`editor overflow at ${width}`);
+    }
+    await cards.evaluateAll(items => items.forEach((item,i) => { item.open = i === 2; }));
+    await third.locator('.editor-fields').screenshot({path:new URL('../build/qa/creative-live.png',import.meta.url).pathname});
+    await page.locator('#save-campaign').click();
+    await page.waitForFunction(()=>document.querySelector('#campaign-action-status').textContent.includes('Saved privately'));
+    assert.equal(campaigns.length,photoCount);
+    assert.equal(uploaded.size,0);
+    assert(privateEvents.size>=beforeImages+6);
+    for (const event of privateEvents.values()) {
+        assert(verifyEvent(event));
+        const raw = JSON.stringify(event);
+        for (const value of ['Three images','Image two',connection,'draft1.png',files[0].slice(0,72)]) assert(!raw.includes(value));
+    }
+    const cleanLogin = async () => {
+        await page.evaluate(()=>localStorage.clear());
+        await page.goto(runtime.base+'/src/console/?clean='+Date.now()+'#campaigns');
+        await page.waitForFunction(()=>!document.querySelector('#login').disabled);
+        await page.evaluate(async key => {
+            const {login}=await import('/src/console/components/session.js');
+            await login('nsec',key,'',[],()=>{});
+        }, hex(key(1)));
+        await page.waitForFunction(()=>!document.querySelector('#logout').hidden && !document.querySelector('#refresh')?.disabled
+            && document.querySelector('#console-status')?.textContent.includes('Last updated'));
+    };
+    const groupRow = page.locator('.campaign-line').filter({has:page.locator('.campaign-toggle .campaign-name',{hasText:'Three images'})});
+    await cleanLogin();
+    await groupRow.locator('.campaign-toggle').click();
+    const draftRow = page.locator('.campaign-variants .campaign-line').filter({hasText:'Image two'});
+    await draftRow.getByRole('button',{name:'Preview creative'}).click();
+    await page.waitForFunction(()=>document.querySelector('dialog[open] [data-field="preview"]')?.style.backgroundImage.includes('blob:'));
+    await page.keyboard.press('Escape');
+    assert.equal(uploaded.size,0);
+    await groupRow.getByRole('button',{name:'Edit campaign'}).click();
+    await page.locator('#adForm:visible').waitFor();
+    assert.equal(await cards.count(),3);
+    assert.equal(await first.locator('[data-field="payloadImage"]').evaluate(el=>el.files[0].size),Buffer.from(files[0],'base64').length);
+    assert.equal(await field(second,'nwc').inputValue(),customWallet);
+    assert(await field(second,'clickConfirmation').isChecked());
+    assert(!page.url().includes('walletconnect'));
+    assert(!await page.evaluate(()=>JSON.stringify(localStorage).includes('walletconnect')));
+    const missing = createHash('sha256').update(Buffer.from(files[1],'base64')).digest('hex');
+    unavailable.add(host + '/' + missing + '.png');
+    await page.locator('#submit').click();
+    await page.locator('#error').waitFor();
+    assert.match(await page.locator('#error').textContent(),/Creative 2.*Cannot load the image/);
+    assert.equal(campaigns.length,photoCount+1);
+    assert(await field(first,'description').isDisabled());
+    unavailable.clear();
+    await page.locator('#submit').click();
+    await page.locator('#submit').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#error').isVisible(),false);
+    assert.equal(campaigns.length,photoCount+3);
+    assert.equal(uploaded.size,3);
+    const images = campaigns.slice(photoCount);
+    assert.equal(new Set(images.map(e=>JSON.parse(e.content).payload)).size,3);
+    for (const event of images) {
+        assert.equal(JSON.parse(event.content).click_confirmation,true);
+        const tags = name=>event.tags.filter(tag=>tag[0]===name).map(tag=>tag[1]).sort();
+        assert.deepEqual(tags('l'),['en','it']);
+        assert.deepEqual(tags('t'),['150','151']);
+        assert(uploaded.has(JSON.parse(event.content).payload));
+    }
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('[data-field="preview"]')).every(el=>el.style.backgroundImage.includes('blob:')));
+    assert(downloads.length>=6);
+    assert.equal(await first.locator('[data-field="payloadImage"]').evaluate(el=>el.files.length),0);
+    await first.locator('summary').first().click();
+    const eventsBefore = published.length;
+    await first.locator('[data-field="preview"]').click();
+    assert.equal(context.pages().length,1);
+    assert.equal(published.length,eventsBefore);
+    await cleanLogin();
+    await groupRow.getByRole('button',{name:'Edit campaign'}).click();
+    await page.locator('#adForm:visible').waitFor();
+    assert.equal(await cards.count(),3);
+    assert.equal(await first.locator('.choices__list--multiple .choices__item').count(),4);
+    page.once('dialog',d=>d.accept());
+    rejectPrivate = true;
+    await page.locator('#toggle-campaign').click();
+    await page.locator('#error').waitFor();
+    assert(images.every(event=>!cancelled.has(event.id)));
+    rejectPrivate = false;
+    page.once('dialog',d=>d.accept());
+    await page.locator('#toggle-campaign').click();
+    await groupRow.getByRole('button',{name:'Resume'}).waitFor();
+    assert(images.every(event=>cancelled.has(event.id)));
+    // A lagging relay can replay a withdrawn bid after another accepted kind 5.
+    staleBids = true;
+    await cleanLogin();
+    assert.equal(await groupRow.locator('.status-pill').innerText(),'Paused');
+    assert(Number(await page.locator('#saved-count').innerText()) >= 1);
+    await groupRow.getByRole('button',{name:'Edit campaign'}).click();
+    await page.locator('#adForm:visible').waitFor();
+    assert.equal(await page.locator('#toggle-campaign').innerText(),'Resume campaign');
+    assert.equal(await field(second,'nwc').inputValue(),customWallet);
+    assert(await field(first,'clickConfirmation').isChecked());
+    assert.equal(await cards.count(),3);
+    await cleanLogin();
+    page.on('dialog',d=>d.accept());
+    await groupRow.getByRole('button',{name:'Resume'}).click();
+    await page.locator('#adForm:visible').waitFor();
+    await page.waitForFunction(()=>document.querySelector('#submit')?.hidden || document.querySelector('#error')?.innerText);
+    assert.equal(await page.locator('#error').textContent(),'');
+    await page.locator('#confirmation-server').waitFor();
+    assert.equal(campaigns.length,photoCount+6);
+    assert.equal(await page.locator('#confirmation-creative option').count(),3);
+    const resumed = campaigns.slice(-3);
+    const creativeMarker = event => new URL(JSON.parse(event.content).link).searchParams.get('nostrads_creative');
+    assert.deepEqual(resumed.map(creativeMarker).sort(),images.map(creativeMarker).sort());
+    assert.equal(new Set([...images,...resumed].map(event=>event.tags.find(tag=>tag[0]==='d')[1])).size,6);
+    await cleanLogin();
+    await groupRow.locator('.campaign-toggle').click();
+    const rows = page.locator('.campaign-group').filter({has:groupRow}).locator('.campaign-variants .campaign-line');
+    assert.equal(await rows.count(),3);
+    const beforePreview = published.length;
+    const beforeDownloads = downloads.length;
+    await rows.first().getByRole('button',{name:'Preview creative'}).click();
+    await page.waitForFunction(()=>document.querySelector('dialog[open] [data-field="preview"]')?.style.backgroundImage.includes('blob:'));
+    await modal.locator('[data-field="preview"]').click();
+    assert.equal(context.pages().length,1);
+    assert.equal(published.length,beforePreview);
+    assert(downloads.length>beforeDownloads);
+    await page.keyboard.press('Escape');
+    await rows.first().getByRole('button',{name:'Pause creative'}).click();
+    await groupRow.getByRole('button',{name:'Resume'}).waitFor();
+    assert.equal(resumed.filter(event=>cancelled.has(event.id)).length,1);
+    await groupRow.getByRole('button',{name:'Edit campaign'}).click();
+    await page.locator('#adForm:visible').waitFor();
+    assert.equal(await cards.count(),3);
+    assert.equal(await page.locator('.toggle-creative').filter({hasText:'Resume'}).count(),1);
+    assert.equal(await page.locator('.toggle-creative').filter({hasText:'Pause'}).count(),2);
+    // Duplicate from signed public data, even when the editor has no local copy.
+    await first.locator('.duplicate-creative').click();
+    const copy = cards.last();
+    await page.waitForFunction(()=>document.querySelectorAll('#creative-list .creative').length === 4);
+    assert.equal(await field(copy,'nwc').inputValue(),customWallet);
+    assert(await field(copy,'clickConfirmation').isChecked());
+    assert.equal(await copy.locator('.choices__list--multiple .choices__item').count(),4);
+    assert(uploaded.has(await copy.locator('[data-field="payloadImage"]').getAttribute('data-existing-image-url')));
+    await field(copy,'description').fill('Edited duplicate');
+    await page.locator('#save-campaign').click();
+    await page.waitForFunction(()=>document.querySelector('#campaign-action-status').textContent.includes('Saved privately'));
+    await cleanLogin();
+    await groupRow.locator('.campaign-toggle').click();
+    assert.equal(await rows.count(),4);
+    assert.equal(await rows.filter({hasText:'Paused'}).count(),1);
+    assert.equal(await rows.filter({hasText:'Edited duplicate'}).count(),1);
+    assert.equal(campaigns.length,photoCount+6);
+    assert.equal(uploaded.size,3);
+    assert.deepEqual(errors,[]);
+    console.log('Private save, account recovery, three independent uploads, verified previews, pause and resume passed.');
     await context.close();
 } finally {await runtime.close();}
