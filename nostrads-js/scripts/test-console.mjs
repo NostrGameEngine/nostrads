@@ -167,6 +167,23 @@ try {
     await page.locator('#format-filter').selectOption('image');
     assert.equal(await page.locator('.campaign-row').count(), 1);
     await page.locator('#format-filter').selectOption('all');
+    // A legacy bid may exist only on this device. It has neither a campaign
+    // tag nor a private draft, and there is no wallet to unlock.
+    const legacy = signEvent({
+        kind:30100, created_at:now - 100, tags:[['d','local-only'], ...fixture.tags.slice(1)],
+        content:JSON.stringify({...JSON.parse(fixture.content), description:'Local copy'})
+    }, key);
+    await page.evaluate(async bid => (await import('/src/console/components/adstore.js')).saveAd(bid), legacy);
+    await page.locator('#refresh').click();
+    await page.locator('#refresh:enabled').waitFor();
+    await page.locator('.campaign-line').filter({hasText:'Local copy'}).getByRole('button',{name:'Edit campaign'}).click();
+    await page.locator('[name="description"]').fill('Edited local copy', {timeout:3000});
+    assert.equal(await page.locator('#payloadText').inputValue(), 'Independent test creative');
+    assert(await page.locator('#toggle-campaign').isHidden());
+    assert(await page.locator('#save-campaign').isEnabled());
+    await page.evaluate(async id => (await import('/src/console/components/adstore.js')).deleteAd(id), legacy.id);
+    await page.locator('#campaigns-nav').click();
+    await page.locator('#refresh:enabled').waitFor();
     includeSibling = true;
     await page.locator('#refresh').click();
     await page.locator('#refresh:enabled').waitFor();

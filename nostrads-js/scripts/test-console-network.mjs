@@ -519,11 +519,19 @@ try {
         await page.locator('.campaign-toggle').waitFor({timeout:4000});
         assert.equal(await page.locator('#published-count').textContent(), '0');
         assert(await page.locator('#refresh').isDisabled());
-        assert(await page.getByRole('button',{name:'Edit campaign'}).isDisabled());
+        await page.getByRole('button',{name:'Edit campaign'}).click({timeout:2000});
+        const description = page.locator('.creative [name="description"]').first();
+        await description.fill('Edited while offline', {timeout:3000});
+        assert(await page.locator('#submit').isDisabled());
+        assert(await page.locator('#save-campaign').isDisabled());
+        assert(await page.locator('#toggle-campaign').isDisabled());
     } finally {
         bidGate = null;
         releaseBids();
     }
+    await page.locator('#submit:enabled').waitFor();
+    assert.equal(await page.locator('.creative [name="description"]').first().inputValue(), 'Edited while offline');
+    await page.locator('#campaigns-nav').click();
     await waitForCampaigns();
     assert.equal(campaigns.length, 2);
     const variant = campaigns[1];

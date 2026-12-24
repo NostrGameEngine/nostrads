@@ -319,7 +319,7 @@ function withActions(row, group, items, actions, parent) {
     if (items.length === 1) {
         tools.append(actionButton('preview','Preview creative',() => actions.preview(items[0])));
     }
-    if (parent) tools.append(actionButton('edit','Edit campaign',() => openCampaign(group)));
+    if (parent) tools.append(actionButton('edit','Edit campaign',() => openCampaign(group, false, '', !actions.ready())));
     if (running.length) {
         tools.append(actionButton('pause','Pause ' + subject,() => actions.pause(running)));
     }
@@ -335,7 +335,7 @@ function withActions(row, group, items, actions, parent) {
         }));
     }
     if (!actions.ready()) {
-        for (const button of tools.querySelectorAll('button:not([data-action="preview"])')) button.disabled = true;
+        for (const button of tools.querySelectorAll('button:not([data-action="preview"]):not([data-action="edit"])')) button.disabled = true;
     }
     wrap.append(row,tools);
     return wrap;

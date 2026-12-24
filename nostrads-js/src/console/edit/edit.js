@@ -9,7 +9,7 @@ import { lookupConfirmationEndpoint } from '../components/delegates.js?v=8';
 import { createCreative } from './creative.js?v=8';
 
 import {bidContext, paymentSettings, loadCampaigns, invalidateCampaigns, pauseCreatives,
-    restoreDraft, saveDraft, retireDraft, takeStart} from '../components/private-campaigns.js';
+    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js';
 
 function editorContext(params) {
     if (params.has('campaign')) return {mode:'campaign', id:params.get('campaign')};
@@ -68,6 +68,12 @@ export function mountEditor(view, params = new URLSearchParams()) {
     let sequence = 0;
     let active = true;
     let busy = false;
+    let syncing = false;
+    const syncStatus = document.createElement('p');
+    syncStatus.setAttribute('role','status');
+    syncStatus.className = 'muted';
+    syncStatus.hidden = true;
+    form.prepend(syncStatus);
     let client;
     const current = () => active && getSession() === account;
     async function getClient() {
@@ -169,11 +175,12 @@ export function mountEditor(view, params = new URLSearchParams()) {
         busy = value;
         list.inert = value;
         name.disabled = value || Boolean(campaign);
-        for (const button of [add, append, submit, save, toggle]) button.disabled = value;
+        for (const button of [add, append, submit, save, toggle]) button.disabled = value || syncing;
+        for (const control of list.querySelectorAll('.toggle-creative, .duplicate-creative, .edit-creative')) control.disabled = syncing;
     }
 
     async function saveOnly() {
-        if (!current() || busy) return;
+        if (!current() || busy || syncing) return;
         setBusy(true);
         showError(view, null);
         const group = groupIdentity();
@@ -197,7 +204,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
     }
 
     async function pause(selected) {
-        if (busy || !current() || !selected.length) return;
+        if (busy || syncing || !current() || !selected.length) return;
         showError(view, null);
         if (cards.some(card => !card.published && card.replaces)) {
             showError(view, 'Finish editing the live creative before pausing this campaign.');
@@ -305,7 +312,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
     }
 
     async function addCard(original, replace = false) {
-        if (!current() || busy || !canAppend()) return;
+        if (!current() || busy || syncing || !canAppend()) return;
         setBusy(true);
         try {
             let props = {mode:'new',event:{},content:{}};
@@ -330,7 +337,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
 
     async function publish(event, selectedCards) {
         event?.preventDefault();
-        if (!editable || !current() || busy || submit.hidden) return;
+        if (!editable || !current() || busy || syncing || submit.hidden) return;
         const ready = cards.filter(card => !card.published && !card.stored?.data.paused);
         const drafts = selectedCards || (ready.length ? ready : pausedCards());
         if (!drafts.length) return;
@@ -431,14 +438,69 @@ export function mountEditor(view, params = new URLSearchParams()) {
     }
 
     setupActions();
+    async function unlockLocal(card) {
+        const note = card.view.querySelector('[data-field="duplicate-note"]');
+        note.textContent = 'Checking the original wallet and budget…';
+        const {settings} = await paymentSettings(await getClient(), card.source);
+        if (!current() || !cards.includes(card)) return;
+        const wallet = card.field('nwc');
+        const daily = card.field('dailyBudget');
+        if (settings && !wallet.value && !daily.value) {
+            wallet.value = settings.nwc;
+            daily.value = String(settings.dailyMsats / 1000);
+            wallet.dispatchEvent(new Event('input'));
+            refresh();
+        }
+        note.hidden = Boolean(wallet.value && daily.value);
+        note.textContent = 'Enter the wallet and daily budget for this creative.';
+    }
+
+    async function reconcile(snapshot, pending) {
+        const result = await pending;
+        if (!current()) return;
+        const updated = result?.groups.find(group => group.id === snapshot.id);
+        const items = new Map(updated?.creatives.map(item => [item.event?.id, item]));
+        const complete = result && !result.failed && !result.privateFailed;
+        if (!complete || updated?.creatives.length !== snapshot.creatives.length ||
+            snapshot.creatives.some(({event}) => !items.has(event.id) || items.get(event.id).stored)) {
+            syncStatus.textContent = complete
+                ? 'This campaign changed on the relays. Reopen it before saving or publishing.'
+                : 'Could not verify this campaign. Check your signer and relays before saving or publishing.';
+            return;
+        }
+        // Keep the mounted inputs intact, only update the live revision flags.
+        for (const card of cards) {
+            card.live = items.get(card.source.id).status === 'published';
+            if (card.live && card.replaces) {
+                const state = card.view.querySelector('.creative-state');
+                state.hidden = false;
+                state.textContent = 'Editing live ad';
+            }
+        }
+        syncing = false;
+        syncStatus.hidden = true;
+        setBusy(busy);
+        refresh();
+    }
+
     async function openGroup() {
-        const {groups,failed,privateFailed} = await loadCampaigns();
+        const action = takeCampaign(context.id);
+        const request = action?.revisions ? action : null;
+        const pending = loadCampaigns().catch(() => null);
+        const snapshot = action?.snapshot;
+        if (snapshot) {
+            syncing = true;
+            syncStatus.hidden = false;
+            syncStatus.textContent = 'You can edit now. Checking for withdrawals and private drafts before saving…';
+        }
+        const result = snapshot ? {groups:[snapshot]} : await pending;
+        if (!result) throw new Error('Could not load this campaign. Check your signer and relays.');
+        const {groups,failed,privateFailed} = result;
         ensureCurrent();
         const group = groups.find(group => group.id === context.id);
         if (!group) throw new Error('Campaign not found. Check your account and relay settings.');
         campaign = {id:group.id,name:group.name};
         name.value = group.name;
-        const request = takeStart(group.id);
         const focus = params.get('focus');
         const focused = item => focus && (item.event?.id === focus || item.stored?.key === focus);
         const ordered = group.creatives.slice().sort((a,b) => Number(focused(b)) - Number(focused(a)));
@@ -446,16 +508,21 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const start = [];
         for (const item of ordered) {
             const props = item.stored && (!item.live || item.edited)
-                ? await restoreDraft(await getClient(),item) : bidContext(item.event,'see',item.live);
+                ? await restoreDraft(await getClient(),item) : bidContext(item.event,item.live ? 'see' : 'edit',item.live);
+            if (props.mode === 'edit') props.paymentError = true;
             if (item.edited) Object.assign(props,{replaces:item.event,live:true,source:item.event});
             if (item.stored) props.stored = item.stored;
             const card = await mountCard(props);
+            if (props.mode === 'edit') unlockLocal(card).catch(error => {
+                if (current()) showError(view, error);
+            });
             card.savedFile = props.draft?.file;
             card.view.open = cards.length === 1;
             if (item.live && !item.edited) active.push(item.event);
-            if (!card.published && !item.edited && request?.revisions.has(item.stored.event.id)) start.push(card);
+            if (!card.published && !item.edited && request?.revisions.has(item.stored?.event.id)) start.push(card);
         }
         confirmation.restore(active,failed);
+        if (snapshot) reconcile(snapshot, pending);
         if (failed || privateFailed) inform('Some campaign data could not be refreshed. Check your relays and signer.');
         if (request && (failed || privateFailed || start.length !== request.revisions.size)) {
             inform('The saved selection changed or could not be verified. Review the campaign before publishing.');
