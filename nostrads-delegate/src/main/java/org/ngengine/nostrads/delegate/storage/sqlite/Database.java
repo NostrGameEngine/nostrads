@@ -102,22 +102,33 @@ public final class Database implements AutoCloseable {
             write(c -> {
                 long schema = number(c, "PRAGMA user_version");
                 if (fresh) {
-                    String sql = new String(
-                        Objects.requireNonNull(Database.class.getResourceAsStream("/sqlite/001.sql")).readAllBytes(),
-                        StandardCharsets.UTF_8
-                    );
-                    for (String command : sql.split(";")) if (!command.isBlank()) update(c, command);
+                    migrate(c, "001");
                     update(c, "INSERT INTO instance(id,pubkey) VALUES(1,?)", owner);
                     update(c, "PRAGMA user_version=1");
                 } else if (
-                    schema != 1 || !owner.equals(string(c, "SELECT pubkey FROM instance WHERE id=1"))
+                    (schema != 1 && schema != 2) || !owner.equals(string(c, "SELECT pubkey FROM instance WHERE id=1"))
                 ) throw new IllegalStateException("Ledger schema or delegate identity mismatch");
+                if (schema < 2) {
+                    migrate(c, "002");
+                    update(c, "PRAGMA user_version=2");
+                }
                 return null;
             });
             for (int i = 0; i < 3; i++) readers.add(open(true));
         } catch (Exception e) {
             close();
             throw e;
+        }
+    }
+
+    private static void migrate(Connection c, String version) throws Exception {
+        try (
+            java.io.InputStream stream = Objects.requireNonNull(
+                Database.class.getResourceAsStream("/sqlite/" + version + ".sql")
+            )
+        ) {
+            String sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            for (String statement : sql.split(";")) if (!statement.isBlank()) update(c, statement);
         }
     }
 
@@ -235,6 +246,23 @@ public final class Database implements AutoCloseable {
             ) throw new SQLException("Ledger integrity check failed");
             return null;
         });
+    }
+
+    /** Close all SQLite handles before renaming, keeping the exclusive volume lock through activation. */
+    void activate(Path target) throws Exception {
+        verify();
+        for (Connection reader : readers) reader.close();
+        readers.clear();
+        try (
+            Statement statement = connection.createStatement();
+            ResultSet result = statement.executeQuery("PRAGMA wal_checkpoint(TRUNCATE)")
+        ) {
+            if (!result.next() || result.getInt(1) != 0) throw new SQLException("Incomplete checkpoint");
+        }
+        connection.close();
+        connection = null;
+        if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Target already exists");
+        Files.move(path, target, StandardCopyOption.ATOMIC_MOVE);
     }
 
     public void close() throws Exception {

@@ -74,6 +74,10 @@ public final class Ledger implements SettlementRepository {
         this.bids = bids;
         this.db = bids.db;
         this.outbox = outbox;
+        recoverInterrupted();
+    }
+
+    public void recoverInterrupted() throws Exception {
         // A request may have left the process just before power loss. Never retry that send.
         db.write(c -> {
             update(c, "UPDATE payments SET state='UNKNOWN' WHERE state='IN_FLIGHT'");
@@ -153,11 +157,16 @@ public final class Ledger implements SettlementRepository {
     }
 
     public boolean accept(Offer o, Reply reply, Terms terms) throws Exception {
+        return insertOffer(o, Objects.requireNonNull(reply), terms);
+    }
+
+    boolean insertOffer(Offer o, Reply reply, Terms terms) throws Exception {
         return db.write(c -> {
             long now = bids.now();
             if (
                 o.expires <= now ||
-                available(c, o.bid, terms, now) != Decision.WAITING ||
+                (reply != null && available(c, o.bid, terms, now) != Decision.WAITING) ||
+                !Bids.isActive(c, o.bid, now) ||
                 o.expires > number(c, "SELECT expires_at FROM bids WHERE bid_id=?", o.bid)
             ) return false;
             if (
@@ -194,7 +203,7 @@ public final class Ledger implements SettlementRepository {
                 terms.interval,
                 terms.collector
             );
-            outbox.append(c, reply.id, "accept", o.id, reply.json, o.expires, null, outbox.relays);
+            if (reply != null) outbox.append(c, reply.id, "accept", o.id, reply.json, o.expires, null, outbox.relays);
             return true;
         });
     }
@@ -356,7 +365,7 @@ public final class Ledger implements SettlementRepository {
         return db.read(c ->
             rows(
                 c,
-                "SELECT offer_id FROM offers WHERE state='WAITING' AND expires_at>? AND payment_requested_at IS NOT NULL AND (confirmation_required=0 OR confirmed_at IS NOT NULL) LIMIT 128",
+                "SELECT offer_id FROM offers INDEXED BY offer_ready WHERE state='WAITING' AND expires_at>? AND payment_requested_at IS NOT NULL AND (confirmation_required=0 OR confirmed_at IS NOT NULL) LIMIT 128",
                 r -> r.getString(1),
                 bids.now()
             )
@@ -503,6 +512,10 @@ public final class Ledger implements SettlementRepository {
             number(c, "SELECT active FROM instance") +
             " waiting=" +
             number(c, "SELECT waiting FROM instance") +
+            " spentMsats=" +
+            number(c, "SELECT coalesce(sum(spent),0) FROM budget_windows WHERE counter='budget'") +
+            " heldMsats=" +
+            number(c, "SELECT coalesce(sum(held),0) FROM budget_windows WHERE counter='budget'") +
             " quotaRejected=" +
             bids.refused +
             " visible=" +

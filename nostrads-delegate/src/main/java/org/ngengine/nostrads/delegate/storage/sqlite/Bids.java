@@ -13,6 +13,7 @@ import static org.ngengine.nostrads.delegate.storage.sqlite.Database.*;
 import java.sql.*;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.LongAdder;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostrads.delegate.Settings;
@@ -38,6 +39,8 @@ public final class Bids {
         this.settings = settings;
         this.clock = clock;
         db.write(c -> {
+            // A verification does not survive process termination. The signed head still prevents downgrades.
+            for (String id : rows(c, "SELECT bid_id FROM checks_in_progress", r -> r.getString(1))) release(c, id);
             visibility(c);
             return null;
         });
@@ -66,8 +69,9 @@ public final class Bids {
     }
 
     private void close(Connection c, String id, String state) throws Exception {
-        String author = string(c, "SELECT author FROM bids WHERE bid_id=? AND state='ACTIVE'", id);
+        String author = string(c, "SELECT author FROM bids WHERE bid_id=? AND state IN ('ACTIVE','VERIFYING')", id);
         if (author == null) return;
+        update(c, "DELETE FROM checks_in_progress WHERE bid_id=?", id);
         update(c, "UPDATE bids SET state=? WHERE bid_id=?", state, id);
         update(c, "UPDATE bid_heads SET slot=0 WHERE bid_id=? AND author=?", id, author);
         count(c, author, -1);
@@ -80,15 +84,55 @@ public final class Bids {
         if (closed > 0) update(c, "UPDATE instance SET waiting=waiting-?", closed);
     }
 
-    /** Validation and decryption happen before this transaction. Never hold a slot across network I/O. */
-    public Result admit(SignedNostrEvent event, boolean eligible) throws Exception {
+    private void release(Connection c, String id) throws Exception {
+        close(c, id, "UNVERIFIED");
+        update(c, "DELETE FROM bids WHERE bid_id=? AND state='UNVERIFIED'", id);
+    }
+
+    /**
+     * Reserve a coordinate before decryption and moderation. A late check cannot
+     * reactivate a replaced, cancelled or expired bid, even on a retry of the same ID.
+     */
+    public Result admit(SignedNostrEvent event, boolean candidate, Callable<Boolean> verify) throws Exception {
         String id = event.getId(), author = event.getPubkey().asHex(), d = event.getFirstTagFirstValue("d");
         if (d == null || event.getKind() != AdBidEvent.KIND) return Result.INACTIVE;
-        String raw = eligible ? event.toEventJSON() : null;
+        String raw = candidate ? event.toEventJSON() : null;
         long expires = event.getExpiration() == null ? 0 : event.getExpiration().getEpochSecond();
         String campaign = event.getFirstTagFirstValue("campaign");
         long created = event.getCreatedAt().getEpochSecond();
-        return db.write(c -> record(c, id, author, d, campaign, created, expires, raw, false));
+        String token = UUID.randomUUID().toString();
+        Result cached = db.write(c -> {
+            if (isActive(c, id, now())) return Result.ACTIVE;
+            if (string(c, "SELECT token FROM checks_in_progress WHERE bid_id=?", id) != null) return Result.INACTIVE;
+            Result result = record(c, id, author, d, campaign, created, expires, raw, false);
+            if (result != Result.ACTIVE) return result;
+            update(c, "UPDATE bids SET state='VERIFYING' WHERE bid_id=?", id);
+            update(c, "INSERT INTO checks_in_progress VALUES(?,?,?)", id, token, Math.min(expires, now() + 20));
+            return null;
+        });
+        if (cached != null) return cached;
+        boolean valid;
+        try {
+            valid = verify.call();
+        } catch (Exception error) {
+            complete(id, token, false);
+            throw error;
+        }
+        return complete(id, token, valid);
+    }
+
+    private Result complete(String id, String token, boolean valid) throws Exception {
+        return db.write(c -> {
+            if (!token.equals(string(c, "SELECT token FROM checks_in_progress WHERE bid_id=?", id))) return Result.STALE;
+            if (valid && number(c, "SELECT deadline FROM checks_in_progress WHERE bid_id=?", id) > now()) {
+                update(c, "DELETE FROM checks_in_progress WHERE bid_id=?", id);
+                update(c, "UPDATE bids SET state='ACTIVE' WHERE bid_id=? AND state='VERIFYING'", id);
+                return Result.ACTIVE;
+            }
+            release(c, id);
+            visibility(c);
+            return Result.INACTIVE;
+        });
     }
 
     Result record(
@@ -103,6 +147,7 @@ public final class Bids {
         boolean importing
     ) throws Exception {
         String old = string(c, "SELECT bid_id FROM bid_heads WHERE author=? AND d=?", author, d);
+        boolean replacing = false;
         if (old != null) {
             long time = number(c, "SELECT created_at FROM bid_heads WHERE author=? AND d=?", author, d);
             if (time > created || time == created && old.compareTo(id) < 0) return Result.STALE;
@@ -112,6 +157,7 @@ public final class Bids {
                 number(c, "SELECT slot FROM bid_heads WHERE author=? AND d=?", author, d) == 0 &&
                 string(c, "SELECT state FROM bids WHERE bid_id=?", id) != null
             ) return Result.INACTIVE;
+            replacing = number(c, "SELECT slot FROM bid_heads WHERE author=? AND d=?", author, d) == 1;
             close(c, old, "REPLACED");
         }
         update(c, "INSERT OR REPLACE INTO bid_heads VALUES(?,?,?,?,0)", author, d, id, created);
@@ -131,6 +177,7 @@ public final class Bids {
         }
         if (
             !importing &&
+            !replacing &&
             (
                 (settings.global() > 0 && number(c, "SELECT active FROM instance") >= settings.global()) ||
                 (
@@ -153,6 +200,10 @@ public final class Bids {
 
     static boolean isActive(Connection c, String id, long now) throws SQLException {
         return number(c, "SELECT EXISTS(SELECT 1 FROM bids WHERE bid_id=? AND state='ACTIVE' AND expires_at>?)", id, now) == 1;
+    }
+
+    public boolean active(String id) throws Exception {
+        return db.read(c -> isActive(c, id, now()));
     }
 
     public String event(String id, boolean onlyActive) throws Exception {
@@ -209,6 +260,12 @@ public final class Bids {
         db.write(c -> {
             for (String id : rows(
                 c,
+                "SELECT bid_id FROM checks_in_progress WHERE deadline<=?",
+                r -> r.getString(1),
+                now
+            )) release(c, id);
+            for (String id : rows(
+                c,
                 "SELECT bid_id FROM bids WHERE state='ACTIVE' AND expires_at<=? LIMIT 256",
                 r -> r.getString(1),
                 now
@@ -239,6 +296,24 @@ public final class Bids {
                 after
             )
         );
+    }
+
+    public long earliestWaiting(long fallback) throws Exception {
+        return db.read(c ->
+            number(
+                c,
+                "SELECT coalesce(min(CASE WHEN json_valid(o.event) THEN json_extract(o.event,'$.created_at') END),?) FROM offers o WHERE o.state='WAITING'",
+                fallback
+            )
+        );
+    }
+
+    public boolean knownAuthor(String author) throws Exception {
+        return db.read(c -> number(c, "SELECT EXISTS(SELECT 1 FROM advertiser_counts WHERE author=?)", author) == 1);
+    }
+
+    public boolean tracked(String author, String d) throws Exception {
+        return db.read(c -> number(c, "SELECT EXISTS(SELECT 1 FROM bid_heads WHERE author=? AND d=?)", author, d) == 1);
     }
 
     public long checkpoint(String relay, String stream, long since) throws Exception {

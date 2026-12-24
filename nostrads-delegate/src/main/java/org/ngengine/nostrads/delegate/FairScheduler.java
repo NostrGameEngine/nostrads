@@ -114,6 +114,37 @@ public final class FairScheduler implements AutoCloseable {
         }
     }
 
+    /** Reap FIFO heads even when all workers are busy. Run refusal callbacks outside the monitor. */
+    public void expire() {
+        List<Job> elapsed = new ArrayList<>();
+        synchronized (this) {
+            if (waiting == 0) return;
+            long now = clock.getAsLong(), timeout = TimeUnit.MILLISECONDS.toNanos(settings.waitMs());
+            for (Iterator<String> it = ring.iterator(); it.hasNext();) {
+                String viewer = it.next();
+                Deque<Job> queue = queues.get(viewer);
+                while (!queue.isEmpty() && now - queue.getFirst().queued() >= timeout) {
+                    Job job = queue.removeFirst();
+                    seen.remove(job.id());
+                    waiting--;
+                    wait.add(now - job.queued());
+                    elapsed.add(job);
+                }
+                if (queue.isEmpty()) {
+                    it.remove();
+                    queues.remove(viewer);
+                }
+            }
+            if (!elapsed.isEmpty()) dispatch();
+        }
+        timedOut.add(elapsed.size());
+        for (Job job : elapsed) try {
+            job.expired().run();
+        } catch (RuntimeException error) {
+            failed.increment();
+        }
+    }
+
     public synchronized int queued() {
         return waiting;
     }

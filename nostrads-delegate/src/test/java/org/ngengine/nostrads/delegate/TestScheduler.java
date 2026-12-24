@@ -51,6 +51,42 @@ public class TestScheduler {
     }
 
     @Test
+    public void deadlinesDoNotNeedAFreeWorker() throws Exception {
+        long[] clock = { 0 };
+        Settings settings = Settings.from(Map.of("maxConcurrentNegotiations", 1, "maxQueuedNegotiations", 1));
+        CountDownLatch start = new CountDownLatch(1), release = new CountDownLatch(1), refused = new CountDownLatch(1);
+        try (FairScheduler scheduler = new FairScheduler(settings, () -> clock[0])) {
+            try {
+                scheduler.submit(
+                    "first",
+                    "a",
+                    "b",
+                    () -> {
+                        start.countDown();
+                        try {
+                            release.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    },
+                    () -> {}
+                );
+                assertTrue(start.await(2, TimeUnit.SECONDS));
+                assertTrue(scheduler.submit("second", "a", "b", () -> fail("expired"), refused::countDown));
+                assertFalse(scheduler.submit("third", "a", "b", () -> {}, () -> {}));
+                clock[0] = TimeUnit.SECONDS.toNanos(3);
+                scheduler.expire();
+                assertEquals(0, refused.getCount());
+                assertEquals(0, scheduler.queued());
+                assertEquals(1, scheduler.active());
+                assertEquals(1, scheduler.timedOut.sum());
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
     public void rejectBadLimits() {
         assertThrows(Exception.class, () -> Settings.from(Map.of("maxConcurrentNegotiationsPerViewer", 0)));
         assertThrows(Exception.class, () -> Settings.from(Map.of("maxCreatives", -1)));

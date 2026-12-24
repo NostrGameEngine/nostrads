@@ -110,6 +110,11 @@ public class TestLedger {
         assertEquals(Bids.Result.ACTIVE, add("replacement", "slot"));
         assertEquals(10, bids.active());
         assertNull(bids.event("bid", true));
+        open(3);
+        time++;
+        assertEquals(Bids.Result.ACTIVE, add("again", "slot"));
+        assertEquals(Bids.Result.FULL, add("denied", "new-slot"));
+        assertEquals(10, bids.active());
         open(0);
         for (int i = 0; i < 70; i++) add("other" + i, "more" + i);
         assertEquals(80, bids.active());
