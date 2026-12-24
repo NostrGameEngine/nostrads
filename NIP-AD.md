@@ -33,6 +33,12 @@ Query the relays for delegate profiles with this filter.
 
 Keep the latest valid profile per public key under NIP-01 replacement rules. A role tag advertises a service. Clients decide which keys they trust and render names and descriptions as plain text. An advertiser MAY enter a delegate key directly.
 
+### Admission and discovery
+
+A delegate MAY limit the number of active creatives. Each advertiser and bid `d` coordinate consumes at most one slot, including revisions in verification. Editing an admitted bid reuses its slot. A successful relay publication only acknowledges receipt. A profile, a known delegate key and a relay acknowledgement do not guarantee admission. An application MUST wait for a valid `accept_offer` before displaying a creative.
+
+At capacity, a delegate MAY withdraw its own signed discovery profiles using [NIP-09](https://github.com/nostr-protocol/nips/blob/master/09.md). The kind 5 deletion request references the exact profile IDs and kind 0, for example `[["k","0"],["e","<old-profile-id>"]]`. A shared identity SHOULD preserve its other roles by signing an updated profile without the delegate tag. A dedicated identity can stop announcing until capacity returns. To reopen discovery the delegate signs a newer profile with a fresh ID. Relays may retain or replay old profiles. The delegate enforces admission independently and continues to process existing obligations. Clients MUST NOT transfer wallet permissions to a different delegate without advertiser authorization.
+
 ### Delegate profiles and fees
 
 The delegate MUST sign the profile with the same key named in the bid's `D` tag. It SHOULD publish at startup and when its fees or services change. The following NIP-01 example advertises website confirmation. The `content` field is a JSON string.
@@ -135,6 +141,8 @@ The first value of `D` identifies the delegate. If the advertiser supplies walle
 ```
 
 The delegate uses `dailyBudget` in msats to pace spending. Before paying, reserve the publisher payout, service fee and a routing allowance for each payment. Account for the actual fees returned by the wallet and release any unused reserve. The reserve cannot enforce routing limits at the wallet. The advertiser SHOULD use a dedicated connection with wallet-enforced spending and fee limits because the delegate can use the permissions it receives.
+
+A delegate MUST persist each reservation before initiating payment. Duplicate requests and confirmations for the same offer MUST NOT cause another payment. On a confirmed failure, release only the unspent amount against its original budget and payout windows. If the wallet outcome is unknown, keep the reservation pending until reconciled. A missing relay acknowledgement of the payout event is not a payment failure.
 
 ## Optional moderation labels
 
