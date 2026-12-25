@@ -1,15 +1,15 @@
-import { getSession, createClient } from '../components/session.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
-import { getRelays, getBlossomEndpoints } from '../components/options.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
+import { getSession, createClient } from '../components/session.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import { getRelays, getBlossomEndpoints } from '../components/options.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
 
-import showError from '../components/error.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
-import { saveAd, deleteAd } from '../components/adstore.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
-import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
-import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
-import { lookupConfirmationEndpoint } from '../components/delegates.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
-import { createCreative } from './creative.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
+import showError from '../components/error.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import { saveAd, deleteAd } from '../components/adstore.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import { lookupConfirmationEndpoint } from '../components/delegates.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import { createCreative } from './creative.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
 
 import {bidContext, paymentSettings, loadCampaigns, invalidateCampaigns, pauseCreatives,
-    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
+    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
 
 function editorContext(params) {
     if (params.has('campaign')) return {mode:'campaign', id:params.get('campaign')};
@@ -75,11 +75,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
     let active = true;
     let busy = false;
     let syncing = false;
-    const syncStatus = document.createElement('p');
-    syncStatus.setAttribute('role','status');
-    syncStatus.className = 'muted';
-    syncStatus.hidden = true;
-    form.prepend(syncStatus);
+    const syncStatus = form.querySelector('#campaign-sync');
+    const retry = form.querySelector('#retry-sync');
     let client;
     const current = () => active && getSession() === account;
     async function getClient() {
@@ -384,6 +381,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         setBusy(true);
         let selected;
         try {
+            stage('Checking wallet and campaign settings…');
             const ads = await getClient();
             for (const card of drafts) {
                 selected = card;
@@ -398,6 +396,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 stage('Preparing creative and uploading media…');
                 const data = await card.prepare(ads);
                 ensureCurrent();
+                stage('Saving encrypted draft…');
                 await saveDraft(ads,group,card,data.mimeType.startsWith('image/') ? data.payload : null);
                 ensureCurrent();
                 campaign = group;
@@ -500,23 +499,48 @@ export function mountEditor(view, params = new URLSearchParams()) {
         note.textContent = 'Enter the wallet and daily budget for this creative.';
     }
 
+    function checking() {
+        syncing = true;
+        retry.hidden = true;
+        delete form.dataset.conflict;
+        syncStatus.hidden = false;
+        syncStatus.textContent = 'Checking for withdrawals and private drafts…';
+        setBusy(busy);
+    }
+
     async function reconcile(snapshot, pending) {
         const result = await pending;
         if (!current()) return;
         const updated = result?.groups.find(group => group.id === snapshot.id);
         const items = new Map(updated?.creatives.map(item => [item.event?.id, item]));
-        const complete = result && !result.failed && !result.privateFailed;
-        if (!complete || updated?.creatives.length !== snapshot.creatives.length ||
-            snapshot.creatives.some(({event}) => !items.has(event.id) || items.get(event.id).stored)) {
-            syncStatus.textContent = complete
-                ? 'This campaign changed on the relays. Reopen it before saving or publishing.'
-                : 'Could not verify this campaign. Check your signer and relays before saving or publishing.';
+        const changed = updated?.creatives.length !== snapshot.creatives.length ||
+            snapshot.creatives.some(({event}) => !items.has(event.id) || items.get(event.id).stored);
+        if (!result || result.failed || changed) {
+            // A retry preserves the form. Replacing it with a different signed
+            // revision or an existing draft requires an explicit reload.
+            const conflict = result && !result.failed && changed;
+            form.dataset.conflict = 'true';
+            syncStatus.textContent = conflict
+                ? 'A creative or draft changed. Reload the latest campaign before publishing.'
+                : 'Could not check the relays. Retry without losing your edits.';
+            retry.textContent = conflict ? 'Reload campaign' : 'Retry';
+            retry.hidden = false;
+            retry.onclick = () => {
+                if (!current()) return;
+                if (conflict) {
+                    if (confirm('Reload this campaign and discard unsaved changes?')) location.reload();
+                    return;
+                }
+                checking();
+                reconcile(snapshot, loadCampaigns({refresh:true}).catch(() => null));
+            };
             return;
         }
         // Keep the mounted inputs intact, only update the live revision flags.
         for (const card of cards) {
-            card.live = items.get(card.source.id).status === 'published';
-            if (card.live && card.replaces) {
+            const item = items.get(card.source.id);
+            card.live = item.live && (!item.expiry || item.expiry > Date.now()/1000);
+            if (item.status === 'published' && card.replaces) {
                 card.syncedLive = true;
                 if (!pendingEdit(card)) confirmation.restore([card.source], false);
                 const state = card.view.querySelector('.creative-state');
@@ -526,6 +550,9 @@ export function mountEditor(view, params = new URLSearchParams()) {
         }
         syncing = false;
         syncStatus.hidden = true;
+        // These are verified public revisions with no draft attached. Saving
+        // uses a new record ID, never overwriting an unreadable draft.
+        if (result.privateFailed) inform('Some private drafts could not be opened. Review the public creatives before publishing.');
         setBusy(busy);
         refresh();
     }
@@ -535,11 +562,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const request = action?.revisions ? action : null;
         const pending = loadCampaigns().catch(() => null);
         const snapshot = action?.snapshot;
-        if (snapshot) {
-            syncing = true;
-            syncStatus.hidden = false;
-            syncStatus.textContent = 'You can edit now. Checking for withdrawals and private drafts before saving…';
-        }
+        if (snapshot) checking();
         const result = snapshot ? {groups:[snapshot]} : await pending;
         if (!result) throw new Error('Could not load this campaign. Check your signer and relays.');
         const {groups,failed,privateFailed} = result;

@@ -1,5 +1,5 @@
-import NostrAds from '../nostr-ads.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
-import {getConfig} from './options.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
+import NostrAds from '../nostr-ads.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import {getConfig} from './options.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
 
 const day = 86400000;
 // NIP-AD measures lifetime in days, including leap days.

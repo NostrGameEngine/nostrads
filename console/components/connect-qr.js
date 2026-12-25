@@ -1,4 +1,4 @@
-import qrcode from '../vendor/qrcode/qrcode.mjs?v=56d811a734191bee19b9ca5426db7eaae7351461';
+import qrcode from '../vendor/qrcode/qrcode.mjs?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
 
 function draw(canvas, code, cellSize) {
     const modules = code.getModuleCount();

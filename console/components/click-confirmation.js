@@ -1,10 +1,12 @@
-import {safeLinkUrl} from '../ad-render.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
+import {safeLinkUrl} from '../ad-render.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
 
 export function confirmationEndpoint(profile) {
-    const capability = profile?.['nostrads:interaction_confirmation'];
-    if (!safeLinkUrl(capability?.url)) return null;
-    const url = new URL(capability.url);
-    return url.pathname === '/confirm' && !url.search && !url.hash ? url.href : null;
+    const endpoint = profile?.['nostrads:interaction_confirmation']?.url;
+    if (!safeLinkUrl(endpoint) || !/^https:\/\/[^/]/i.test(endpoint)) return null;
+    // Keep the advertised path intact. Browsers silently resolve dot segments.
+    if (/[?#\\\s]/.test(endpoint) || /^https:\/\/[^/]*@/i.test(endpoint) ||
+        /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(endpoint)) return null;
+    return endpoint;
 }
 
 function randomId() {
