@@ -27,6 +27,9 @@
     "https://blossom.yakihonne.com"
   ],
   "blossom_image_origins": {
+    "https://24242.io": [
+      "https://c.24242.io"
+    ],
     "https://blossom.band": [
       "https://image.nostr.build"
     ],

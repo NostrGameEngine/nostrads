@@ -1,6 +1,6 @@
-import Renderer, {safeLinkUrl, fetchImage} from '../ad-render.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
-import {getImageOrigins, previewImageUrl} from '../components/options.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
-import {loadDraftImage} from '../components/private-campaigns.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import Renderer, {safeLinkUrl, fetchImage} from '../ad-render.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
+import {getImageOrigins, previewImageUrl} from '../components/options.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
+import {loadDraftImage} from '../components/private-campaigns.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
 
 // Only sign a URL after a viewer can download and decode the image from an allowed origin.
 export async function checkDelivery(url, file) {

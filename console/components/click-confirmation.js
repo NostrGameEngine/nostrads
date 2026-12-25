@@ -1,4 +1,4 @@
-import {safeLinkUrl} from '../ad-render.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import {safeLinkUrl} from '../ad-render.js?v=56d811a734191bee19b9ca5426db7eaae7351461';
 
 export function confirmationEndpoint(profile) {
     const capability = profile?.['nostrads:interaction_confirmation'];
