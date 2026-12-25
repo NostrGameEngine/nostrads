@@ -68,6 +68,9 @@ let additionalDelegates = [];
 try {
     const context = await runtime.browser.newContext();
     const silentWrites = [];
+    const delayedBids = [];
+    let holdFirstAck = false;
+    let confirmFirst;
     let offline = true;
     let retriedWrites = 0;
     let silentReads = false;
@@ -86,7 +89,12 @@ try {
         if (socket.url().startsWith('wss://silent.example')) {
             socket.onMessage(raw => {
                 const [type, value] = JSON.parse(String(raw));
-                if (type === 'EVENT') silentWrites.push(value.kind);
+                if (type === 'EVENT') {
+                    silentWrites.push(value.kind);
+                    if (value.kind === 30100) delayedBids.push(accepted => {
+                        socket.send(JSON.stringify(['OK',value.id,accepted,accepted ? '' : 'restricted: test failure']));
+                    });
+                }
                 if (type === 'REQ' && !silentReads) socket.send(JSON.stringify(['EOSE',value]));
             });
             return;
@@ -154,6 +162,11 @@ try {
                     for (const [name, id] of value.tags) if (name === 'e') cancelled.add(id);
                 }
                 if (value.kind === 30100 && !campaigns.some(event => event.id === value.id)) campaigns.push(value);
+                if (value.kind === 30100 && holdFirstAck) {
+                    holdFirstAck = false;
+                    confirmFirst = () => socket.send(JSON.stringify(['OK',value.id,true,'']));
+                    return;
+                }
                 socket.send(JSON.stringify(['OK',value.id,true,'']));
                 if (value.kind !== 23194) return;
                 const request = JSON.parse(decrypt(value.content, mode));
@@ -742,9 +755,9 @@ try {
         ads.newAdvertiserClient = (...args) => {
             const client = original(...args);
             const publish = client.publish;
-            client.publish = data => {
+            client.publish = (...params) => {
                 if (++attempted === 2) throw new Error('Second signature cancelled');
-                return publish(data);
+                return publish(...params);
             };
             return client;
         };
@@ -1168,10 +1181,44 @@ try {
     assert.match(await page.locator('#campaign-action-status').textContent(), /private drafts could not be opened/);
     privateEvents.delete(unreadable);
     silentReads = false;
+    holdFirstAck = true;
+    const proceed = page.getByRole('button',{name:'Continue anyway'});
+    const warning = page.locator('#relay-warning');
+    const meter = page.locator('#publication-progress progress');
+    const counts = () => meter.evaluate(el => [el.value,el.max]);
     await page.locator('#submit').click();
+    await warning.waitFor({timeout:12000});
+    assert.deepEqual(await counts(), [0,2]);
+    assert.match(await warning.innerText(), /2 relays are slow/);
+    assert(await proceed.isHidden(), 'no bypass before a positive ACK');
+    assert(await page.locator('#submit').isDisabled());
+    confirmFirst();
+    await proceed.waitFor();
+    assert.deepEqual(await counts(), [1,2]);
+    assert.match(await warning.innerText(), /1 relay is slow/);
+    assert.equal(delayedBids.length, 1);
+    // A late second ACK resumes automatically. The next creative waits in turn.
+    delayedBids[0](true);
+    await page.waitForFunction(() => document.querySelector('#publication-label').innerText.includes('Creative 2'));
+    assert(await proceed.isHidden());
+    await proceed.waitFor();
+    assert.equal(delayedBids.length, 2);
+    assert.deepEqual(await counts(), [1,2]);
+    assert(await page.locator('#publication-progress.relay-warning').isVisible());
+    for (const width of [1366,390]) {
+        await page.setViewportSize({width,height:900});
+        const footer = page.locator('.editor-actions');
+        assert(await footer.evaluate(el=>el.scrollWidth <= el.clientWidth));
+        await footer.screenshot({path:new URL(`../build/qa/relay-progress-${width}.png`,import.meta.url).pathname});
+    }
+    await proceed.click();
     await page.locator('#submit').waitFor({state:'hidden',timeout:12000});
+    await page.locator('#publication-progress').waitFor({state:'hidden'});
+    assert.equal(delayedBids.length, 3, 'one write per creative, one decision per campaign');
+    delayedBids[1](true);
+    assert(await warning.isHidden());
+    await page.setViewportSize({width:1366,height:900});
     assert(silentWrites.includes(30078) && silentWrites.includes(30100) && silentWrites.includes(5));
-    config.default_relays = defaults;
     const republished = campaigns.slice(-3);
     assert.deepEqual(republished.map(creativeId).sort(),old.map(creativeId).sort());
     assert(republished.every(event=>verifyEvent(event) && tag(event,'k')==='interaction' && tag(event,'nonce')));
@@ -1194,8 +1241,24 @@ try {
     assert.match(rotated,/^[0-9a-f]{64}$/);
     assert(!originalHtml.includes(rotated) && !(await campaignHTML()).includes(rotated));
     assert((await campaignHTML()).includes('/nostrads/confirm/'));
+    // Partial consent expires with the previous publish. A refusal before
+    // the first OK must not count as a slow relay or unlock the button.
+    holdFirstAck = true;
     await page.locator('#submit').click();
-    await page.locator('#submit').waitFor({state:'hidden'});
+    await warning.waitFor();
+    assert.equal(delayedBids.length, 4);
+    delayedBids[3](false);
+    await page.waitForFunction(()=>document.querySelector('#relay-warning').innerText.includes('did not confirm'));
+    assert.match(await warning.innerText(), /1 relay is slow/);
+    assert(await proceed.isHidden());
+    confirmFirst();
+    await proceed.waitFor();
+    assert.deepEqual(await counts(), [1,2]);
+    assert.doesNotMatch(await warning.innerText(), /slow|remaining/);
+    await proceed.click();
+    await page.locator('#publication-progress').waitFor({state:'hidden'});
+    config.default_relays = defaults;
+    console.log('Relay progress passed for slow, negative and late confirmations, with one decision per publish.');
     const rotatedHtml = await campaignHTML();
     await cleanLogin();
     await legacy.getByRole('button',{name:'Show campaign HTML'}).click();

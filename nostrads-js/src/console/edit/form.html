@@ -58,10 +58,14 @@
         <div class="publication-status">
             <div id="campaign-sync" role="status" hidden></div>
             <div id="publish-summary" role="status"></div>
-            <label id="publication-progress" hidden>
-                <span role="status"></span>
-                <progress></progress>
-            </label>
+            <div id="publication-progress" hidden>
+                <div role="status" aria-atomic="true">
+                    <span id="publication-label"></span>
+                    <progress aria-labelledby="publication-label"></progress>
+                    <span id="relay-warning" hidden></span>
+                </div>
+                <button type="button" id="continue-publication" aria-describedby="relay-warning" hidden>Continue anyway</button>
+            </div>
         </div>
         <div class="editor-action-buttons">
             <button type="button" class="secondary" id="retry-sync" hidden>Retry</button>

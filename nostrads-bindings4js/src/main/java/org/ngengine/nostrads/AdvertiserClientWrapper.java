@@ -48,6 +48,8 @@ import org.ngengine.nostr4j.NostrRelay;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
+import org.ngengine.nostr4j.pool.ackpolicy.NostrPoolAckPolicy;
+import org.ngengine.nostr4j.pool.ackpolicy.NostrPoolAnyAckPolicy;
 import org.ngengine.nostr4j.pool.fetchpolicy.NostrWaitForEventFetchPolicy;
 import org.ngengine.nostr4j.proto.NostrMessageAck;
 import org.ngengine.nostr4j.signer.NostrSigner;
@@ -109,7 +111,7 @@ public class AdvertiserClientWrapper extends NostrAds {
             new AdvertiserClient(pool, signer, taxonomy) {
                 @Override
                 protected AsyncTask<List<AsyncTask<NostrMessageAck>>> publishEvent(SignedNostrEvent event) {
-                    return publishToRelays(event);
+                    return publishToRelays(event, null);
                 }
             };
         this.blossomPool = AdNetwork.openBlossomPool(signer, Arrays.asList(blossomEndpoints));
@@ -150,6 +152,11 @@ public class AdvertiserClientWrapper extends NostrAds {
     @JSFunctor
     public interface BidWork extends JSObject {
         void find(String json, int bits, PublicKeyCallback callback);
+    }
+
+    @JSFunctor
+    public interface RelayProgress extends JSObject {
+        void update(int accepted, int failed, int total);
     }
 
     private AdvertiserClient publisher(BidInputObject bid, BidWork work) {
@@ -205,7 +212,7 @@ public class AdvertiserClientWrapper extends NostrAds {
     }
 
     @JSExport
-    public void publishNewBid(BidInputObject bid, BidWork work, BidCallback callback) throws Exception {
+    public void publishNewBid(BidInputObject bid, BidWork work, RelayProgress progress, BidCallback callback) throws Exception {
         ctx.run(() -> {
             try {
                 init();
@@ -325,8 +332,7 @@ public class AdvertiserClientWrapper extends NostrAds {
                         bid.getCampaignName()
                     )
                     .compose(bidEvent -> {
-                        return advClient
-                            .publishBid(bidEvent)
+                        return publishToRelays(bidEvent, progress)
                             .then(r -> {
                                 requireAccepted(r);
                                 callback.accept(TeaVMJsConverter.toJSObject(bidEvent.toMap()), null);
@@ -350,11 +356,16 @@ public class AdvertiserClientWrapper extends NostrAds {
      * The per-relay ACK clock starts only once the socket sends the event. Also
      * bound the connection wait, starting after signing and proof of work.
      */
-    private AsyncTask<List<AsyncTask<NostrMessageAck>>> publishToRelays(SignedNostrEvent event) {
+    private AsyncTask<List<AsyncTask<NostrMessageAck>>> publishToRelays(SignedNostrEvent event, RelayProgress progress) {
         return NGEPlatform
             .get()
             .wrapPromise((resolve, reject) -> {
-                AsyncTask<List<AsyncTask<NostrMessageAck>>> publication = pool.publish(event);
+                NostrPoolAckPolicy policy = NostrPoolAnyAckPolicy.get();
+                if (progress != null) {
+                    progress.update(0, 0, pool.getRelays().size());
+                    policy = new RelayObserver(progress);
+                }
+                AsyncTask<List<AsyncTask<NostrMessageAck>>> publication = pool.publish(event, policy);
                 int timer = Window.setTimeout(
                     () -> {
                         if (publication.isDone()) return;
@@ -378,6 +389,48 @@ public class AdvertiserClientWrapper extends NostrAds {
                         reject.accept(error);
                     });
             });
+    }
+
+    /**
+     * The pool first exposes the writes when a relay responds and stops polling
+     * the policy at the first positive ACK. Subscribe once to each write so the
+     * UI sees both early failures and late replies without delaying publication.
+     */
+    private static final class RelayObserver implements NostrPoolAckPolicy {
+
+        private final RelayProgress progress;
+        private int total;
+        private int accepted;
+        private int failed;
+
+        RelayObserver(RelayProgress progress) {
+            this.progress = progress;
+        }
+
+        @Override
+        public NostrMessageAck.Status apply(List<AsyncTask<NostrMessageAck>> results) {
+            if (total == 0) {
+                total = results.size();
+                for (AsyncTask<NostrMessageAck> task : results) {
+                    task
+                        .then(ack -> {
+                            record(ack.getStatus() == NostrMessageAck.Status.SUCCESS);
+                            return null;
+                        })
+                        .catchException(error -> record(false));
+                }
+            }
+            return NostrPoolAnyAckPolicy.get().apply(results);
+        }
+
+        private void record(boolean success) {
+            if (success) {
+                accepted++;
+            } else {
+                failed++;
+            }
+            progress.update(accepted, failed, total);
+        }
     }
 
     private static void requireAccepted(List<AsyncTask<NostrMessageAck>> results) {
@@ -527,7 +580,7 @@ public class AdvertiserClientWrapper extends NostrAds {
                     signed.getCreatedAt().getEpochSecond() != created
                 ) throw new IllegalStateException("Invalid signed draft");
                 try {
-                    requireAccepted(publishToRelays(signed).await());
+                    requireAccepted(publishToRelays(signed, null).await());
                 } catch (Exception error) {
                     callback.accept(null, "No relay confirmed the private save. Check your relay settings and retry.");
                     return;

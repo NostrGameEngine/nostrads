@@ -81,15 +81,24 @@ export async function runPublicationTests() {
             let settled = false;
             const received = new Promise(resolve => { eventReceived = resolve; });
             let worked = false;
-            const publication = client.publish(bid, (count, done) => { worked = done && count > 0; }).then(
+            const progress = [];
+            const publication = client.publish(
+                bid,
+                (count, done) => { worked = done && count > 0; },
+                (confirmed, failed, total) => progress.push([confirmed, failed, total])
+            ).then(
                 event => { settled = true; return {event}; },
                 error => { settled = true; return {error}; }
             );
             await withTimeout(received, 'relay event');
             await new Promise(resolve => setTimeout(resolve, 25));
             assert(!settled, 'publication settled before the relay acknowledgement');
+            assert(JSON.stringify(progress) === '[[0,0,1]]', 'the relay was counted before its reply');
             pending.shift()(accepted);
             const result = await withTimeout(publication, accepted ? 'accepted publication' : 'rejected publication');
+            await new Promise(resolve => setTimeout(resolve, 0));
+            const expected = [[0, 0, 1], accepted ? [1, 0, 1] : [0, 1, 1]];
+            assert(JSON.stringify(progress) === JSON.stringify(expected), 'incorrect relay progress ' + JSON.stringify(progress));
             if (accepted) {
                 assert(result.event?.id && !result.error, 'successful publication was not returned');
                 assert(worked && result.event.id.startsWith('00') && result.event.tags.some(t => t[0] === 'nonce' && t[2] === '8'),

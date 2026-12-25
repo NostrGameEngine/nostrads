@@ -16,15 +16,20 @@ const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
     );
     return {
         close: () => ads.close(),
-        publish: async (bid, progress) => {
+        publish: async (bid, progress, onRelays = null) => {
             const work = (json, bits, done) => {
                 bidNonce(JSON.parse(json), bits, progress).then(
                     nonce => done(nonce, null),
                     error => done(null, error.message)
                 );
             };
+            // UI errors must not change the result of a signed publication.
+            const report = onRelays && ((accepted, failed, total) => {
+                try { onRelays(accepted, failed, total); }
+                catch (error) { console.error('Relay progress callback failed', error); }
+            });
             return new Promise((resolve, reject) => {
-                ads.publishNewBid(bid, work, (ev, error) => {
+                ads.publishNewBid(bid, work, report, (ev, error) => {
                     if (!error) {
                         resolve(ev);
                     } else {
