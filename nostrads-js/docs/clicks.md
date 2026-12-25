@@ -1,9 +1,14 @@
-# Click confirmation
+# Website confirmation
 
-With website confirmation enabled, a click opens your landing page directly. The delegate waits for your server to confirm the visit before paying. If the confirmation never arrives, the offer expires unpaid.
+A visitor opens your landing page directly. You choose when an interaction qualifies for payment. The default window is seven days from the viewer’s payment request. You can set 1 to 30 days, up to the creative’s expiry.
 
-In the [advertiser console](../console/), enable **Require website confirmation** on the creatives you want to check. **Campaign HTML** updates as you enter their landing pages. Use **Copy HTML** and paste the same script once before `</body>` on each landing page. Replace the script when you add, remove or replace a creative.
+## Install the campaign snippet
 
-After publishing, open **Required server setup** and select each creative to install its endpoint and set its secret on your server. Only the matching creative sends a confirmation, even when several share a landing page.
+1. In the [advertiser console](../console/), select a delegate that offers website confirmation. Enable **Require website confirmation** on each relevant creative.
+2. Enter your normal HTTPS URL. The viewer adds the [tracking fields](protocol.html#tracking-interactions) after the URL’s `#` when someone activates the ad.
+3. Choose the confirmation method. **Browser** confirms arrival immediately and exposes the secret in the page. **Server** lets you verify an action privately, such as a completed order. Install the matching handler under **Server integration** and keep its secret on your backend.
+4. Save and publish. Copy **Campaign HTML** before `</body>` on each landing page. One script covers the campaign.
 
-If you only need to count visits, use [click tracking](protocol.html#tracking-clicks) without enabling confirmation.
+## Update a campaign
+
+Editing the same creative preserves its identifier, secret and current spending window on the same delegate. The script keeps working for new offers. Replacing a revision closes its outstanding unconfirmed offers. Update the integration when adding or removing creatives, changing delegates or rotating a secret. Switching methods generates a new secret. Publish the change before using it.

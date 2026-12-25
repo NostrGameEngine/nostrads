@@ -29,7 +29,7 @@ Keep at least one relay in common with the delegate and publishers you want to r
 | `https://blossom.primal.net` | Direct |
 | `https://blossom.yakihonne.com` | Direct |
 
-The display client skips unlisted images before making an offer. The browser requests the selected image without credentials or a referrer and rejects redirects. For a Blossom Band blob, the client can use the approved delivery host directly. Each delivery host can see the viewer’s IP address. This policy does not constrain the destination opened after a click.
+The display client skips unlisted images before making an offer. The browser requests the selected image without credentials or a referrer and rejects redirects. For a Blossom Band blob, the client can use the approved delivery host directly. Each delivery host can see the viewer’s IP address. The landing page opened on interaction is independent of the image host policy.
 
 ## Advertiser console
 

@@ -27,7 +27,7 @@ This example displays a 256 × 256 text ad. The app key identifies the profile t
 ```java
 public final class TextPlacement implements AutoCloseable {
     public interface View {
-        AsyncTask<Boolean> showUntilClick(String id, String text, String url);
+        AsyncTask<Boolean> showUntilInteraction(String id, String text, String url);
         void dismiss(String id);
     }
 
@@ -56,10 +56,10 @@ public final class TextPlacement implements AutoCloseable {
         Function<AdBidEvent, AsyncTask<Boolean>> filter =
             bid -> AsyncTask.completed(true);
         return client.loadNextAd(slot, 256, 256, filter,
-            (bid, offer) -> view.showUntilClick(
+            (bid, offer) -> view.showUntilInteraction(
                 offer.getId(), bid.getPayload(), bid.getLink()
             ),
-            (neg, offer, paid, message) -> view.dismiss(offer.getId()));
+            (neg, offer, submitted, message) -> view.dismiss(offer.getId()));
     }
 
     @Override
@@ -85,7 +85,7 @@ AdsDisplayClient client = new AdsDisplayClient(pool, viewer, taxonomy, penalties
     List.of("https://images.example.org"));
 ```
 
-Use `List.of()` for text only. Each entry is an exact HTTPS origin, including any nonstandard port. This setting leaves the click destination unchanged.
+Use `List.of()` for text only. Each entry is an exact HTTPS origin, including any nonstandard port. This setting leaves the landing URL unchanged.
 
 In the image renderer, load `client.getImageOrigins().imageUrl(bid)` with redirects disabled. The method returns `null` for text or an unsupported image. For Blossom Band, the client can derive a direct URL on `image.nostr.build` from the blob hash when both providers are allowed. The account subdomain must match the advertiser’s npub or be explicitly listed. The signed bid stays intact.
 
@@ -102,15 +102,19 @@ slot.withCategory(taxonomy.getById("JLBCU7"));
 
 Call `slot.setRequireCategory(true)` to show only ads in at least one selected category. By default, ads in other categories are still eligible.
 
-## Handle a click
+## Handle an interaction
 
-Implement `View` on your UI thread. Render the payload as plain text and keep the returned task pending while the ad is visible. On a user click, open the supplied HTTPS URL once and resolve the task with `true`. The client has already substituted the accepted offer ID.
+Implement `View` on your UI thread. Render the payload as plain text and keep the returned task pending while the ad is visible. When the user activates the ad, open the supplied HTTPS URL once and resolve the task with `true`. For a [tracking link](protocol.html#tracking-interactions), `bid.getLink()` substitutes the accepted offer ID.
 
-- Resolve with `false` when the user closes the ad without clicking or the UI cannot display it.
-- Dismiss only the matching offer ID. Expiry and settlement notifications may arrive after the view has changed.
+- Resolve with `false` when the user closes the ad without interacting or the UI cannot display it.
+- Dismiss only the matching offer ID. Expiry and delivery notifications may arrive after the view has changed.
 - Handle an empty queue or failed negotiation asynchronously. Retry later with a delay. Keep the placement alive while negotiations are active, then call `close()` on shutdown.
 
-The result of `load()` reports the interaction. The completion callback receives the negotiation outcome. A click alone does not guarantee settlement.
+The result of `load()` reports the interaction. The completion callback reports submission after the first successful relay acknowledgement. The application can close the placement at that point. Check your receiving wallet for final settlement.
+
+## Performance reports
+
+`loadNextAd` checks the delegate’s [performance labels](protocol.html#performance-labels) before making an offer. A creative keeps its address across edits with the same author and `d`.
 
 ## Require signed labels
 

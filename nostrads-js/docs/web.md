@@ -51,7 +51,7 @@ From the repository root, run `./gradlew :nostrads-js:packJsClient` with Node.js
 
 Both network options are optional. Omit `relays` and `allowedImageOrigins` to use the [public defaults](network.html). In the example above, the client connects only to the two NGE relays and accepts images only from Blossom Band and its delivery host. The generated website snippet uses the hosted site's settings. For your own server lists, use the self-hosted client.
 
-The class name is exactly `nostr-ddspace`. The client measures the visible box and observes new placements. Call `dispose()` when removing the view. Give the worker a same-origin URL. Use exact HTTPS origins in `allowedImageOrigins`, or use `[]` for text only. The client skips other image ads before it makes an offer. Click destinations are independent.
+The class name is exactly `nostr-ddspace`. The client measures the visible box and observes new placements. Call `dispose()` when removing the view. Give the worker a same-origin URL. Use exact HTTPS origins in `allowedImageOrigins`, or use `[]` for text only. The client skips other image ads before it makes an offer. This setting leaves the landing URL unchanged.
 
 Image servers must support CORS and serve the image directly. The browser omits cookies and the referrer and rejects redirects. Allow the chosen hosts in `connect-src` and `blob:` in `img-src`. An approved image server can still see the viewer’s IP address.
 
@@ -65,3 +65,7 @@ For image ads hosted at a URL ending in a SHA-256 digest with an optional file e
 - Check the loader's integrity, the frame policy, the worker URL and WebSocket access to the configured relays.
 - Try a square placement with no languages or categories selected. Some demo ads have no language or category tags.
 - With moderation enabled, a demo bid also needs matching labels. Check the exact event ID and whether the same relays carry those labels.
+
+## Performance labels
+
+Before making an offer, the client can check the delegate’s [performance labels](protocol.html#performance-labels) for the creative and advertiser. Configure content moderation separately.

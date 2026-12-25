@@ -13,7 +13,13 @@ java -jar nostrads-delegate/dist/portable/nostrads-delegate-fat-all.jar --help
 
 Use `--key-file` with a private file containing the delegate key in hexadecimal, or let the service create and store its own key. Use repeated `--relay` options to select relay URLs. Give each instance a distinct identity and data directory.
 
-## Require labels
+## Bid work and performance
+
+Set `--min-bid-difficulty 16` to choose the fixed NIP-13 cost of a new bid revision. The signed profile publishes this value. An old creative without the required work needs a new signed revision when submitted to a delegate enforcing this policy.
+
+The delegate can publish signed [performance labels](protocol.html#performance-labels) for creative addresses and advertisers. Keep the delegate running and retain its data volume while interactions await confirmation.
+
+## Require moderation labels
 
 By default the delegate does no label lookups. To require a moderator's approval before accepting each offer, pass both the key and at least one rule.
 
@@ -28,7 +34,7 @@ With `--id main`, the equivalent environment variables are `NOSTRADS_DELEGATE_MA
 
 ## Enable website confirmation
 
-Set a public HTTPS URL ending in `/confirm` with `--confirmation-url`. Route it to `http://127.0.0.1:8090/confirm` inside the container. The service advertises the capability in its [signed profile](protocol.html#delegate-profiles-and-fees).
+Set `--confirmation-url` to an HTTPS endpoint such as `https://delegate.example.org/confirm`. The path must be exactly `/confirm`, with no credentials, query or fragment. Route it to `http://127.0.0.1:8090/confirm` inside the container. The service advertises the capability in its [signed profile](protocol.html#delegate-profiles-and-fees).
 
 For the provided Compose setup, set `DELEGATE_CONFIG_FILE` and `DELEGATE_KEY_FILE` to absolute host paths readable by UID 10001. Use a private key file with mode 0400 or 0600. Set `NOSTRADS_CONFIRMATION_URL` and the private `TUNNEL_TOKEN` in `nostrads-delegate/.env`. The container runs the tunnel when configured. After building the JAR, run the following command.
 
@@ -42,6 +48,8 @@ Keep the data volume. Pending confirmations have fixed deadlines and persist the
 
 Use `--fee 1000:0.02:21000:fees@example.org` to collect 2% with a minimum of 1 sat and a maximum of 21 sats. The last field is the fee recipient. The service advertises the amounts and rate in the profile. A routing reserve is separate from the service fee. Set hard spending limits in the wallet as well as a daily campaign budget.
 
+The SQLite delegate tracks spending by bid event ID. Publishing a replacement bid starts new spending windows even if the advertiser and creative ID stay the same.
+
 ## Storage and admission
 
 Use one process, one signing identity and a local persistent volume per delegate. The server uses SQLite in WAL mode with full synchronization. A second process cannot share the same data directory. Keep the key and configuration backed up separately. A database stores signed events, encrypted wallet grants and payment metadata. Restrict access to the whole volume.
@@ -53,6 +61,7 @@ Pass a JSON file with `--config`. Explicit options take precedence over the file
   "name": "Example Delegate",
   "databasePath": "/data/nostrads.sqlite",
   "relays": ["wss://relay.ngengine.org", "wss://relay2.ngengine.org"],
+  "minBidDifficulty": 16,
   "maxCreatives": 0,
   "maxCreativesPerAdvertiser": 0,
   "discoveryEnabled": true,
@@ -63,18 +72,19 @@ Pass a JSON file with `--config`. Explicit options take precedence over the file
 
 | JSON setting | Default | Effect |
 | --- | --- | --- |
+| `minBidDifficulty` | 16 | Required work in bits on each advertiser revision, from 1 to 22. |
 | `maxCreatives`, `maxCreativesPerAdvertiser` | 0 | Zero means unlimited. Each creative uses one coordinate including any revision under verification. The older `maxCampaignsPerAdvertiser` alias must agree if supplied. |
 | `discoveryEnabled`, `hideWhenFull` | true | Allow discovery and withdraw the profile when the global quota fills. Per-advertiser quotas never hide the service. |
 | `maxConcurrentNegotiations` | 0 | Automatic worker count, eight per CPU with a minimum of 16 and maximum of 256. |
 | `maxConcurrentNegotiationsPerViewer`, `maxConcurrentNegotiationsPerCreative` | 4, 0 | Viewer limit and optional creative limit. Zero disables only the creative limit. |
 | `maxQueuedNegotiations`, `maxQueuedNegotiationsPerViewer`, `maxQueueWaitMs` | 2048, 64, 2000 | Waiting evaluations, per-viewer backlog and deadline before acceptance. |
-| `maxWaitingOffers`, `minFreeBytes` | 200000, 268435456 | Bound outstanding click windows and stop new work when disk space is low. |
+| `maxWaitingOffers`, `minFreeBytes` | 200000, 268435456 | Bound pending interactions and stop new work when disk space is low. |
 | `profileCacheEntries`, `profileCacheTtlSeconds` | 10000, 900 | Size and lifetime of the public profile cache. |
 | `metricsEnabled` | false | Periodic aggregate log lines. No additional HTTP listener. |
 
 Use the equivalent dashed CLI names, for example `--max-creatives 1000` or `--hide-when-full false`. With `--id main`, use `NOSTRADS_DELEGATE_MAIN_MAX_CREATIVES` for the global quota. Lowering a quota preserves existing slots. At capacity, new coordinates are refused locally even if an old profile is still visible. A new revision can be submitted after capacity returns. See [admission and discovery](protocol.html#admission-and-discovery).
 
-A viewer can submit several offers. The scheduler shares evaluation time across viewers and frees the worker once the offer is evaluated. Waiting for a click or website confirmation consumes persistent space. At 100 acceptances per second a 900 second hold can leave 90,000 simultaneous offers. Size the volume and waiting limit accordingly.
+A viewer can submit several offers. The scheduler shares evaluation time across viewers and frees the worker once the offer is evaluated. Waiting for an interaction or website confirmation consumes persistent space. At 100 acceptances per second a 900 second hold can leave 90,000 simultaneous offers. Size the volume and waiting limit accordingly.
 
 ## Upgrade from VStore
 
@@ -108,4 +118,4 @@ Run `--verify-runtime` to test native loading, a SQLite transaction, rollback an
 ./gradlew :nostrads-delegate:ledgerLoad --args="10000 90000 2000 1"
 ```
 
-The four benchmark arguments set creative count, preloaded waiting offers, measured offers and simulated click percentage. The fixture uses a fixed clock, synthetic wallet outcomes and local acknowledgements. Reported acceptance percentiles measure SQLite transactions in microseconds. Measure client-to-relay latency separately.
+The four benchmark arguments set creative count, preloaded waiting offers, measured offers and percentage of offers with a simulated interaction. The fixture uses a fixed clock, synthetic wallet outcomes and local acknowledgements. Reported acceptance percentiles measure SQLite transactions in microseconds. Measure client-to-relay latency separately.

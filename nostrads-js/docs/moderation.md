@@ -30,9 +30,11 @@ Function<AdBidEvent, AsyncTask<Boolean>> filter = ModerationLabels.filter(
 );
 ```
 
-Pass `filter` as the fourth argument of `loadNextAd`. To accept an unrestricted placement, pass `bid -> AsyncTask.completed(true)` instead. For a service-wide policy, use the [delegate settings](delegate.html#require-labels).
+Pass `filter` as the fourth argument of `loadNextAd`. To accept an unrestricted placement, pass `bid -> AsyncTask.completed(true)` instead. For a service-wide policy, use the [delegate settings](delegate.html#require-moderation-labels).
 
 ## Which label counts
+
+A delegate can also publish [performance reports](protocol.html#performance-labels). These can affect placement even with content moderation off. They follow the creative address and advertiser across edits. A performance report never satisfies a moderation rule.
 
 The client looks for signed [NIP-32 labels](protocol.html#optional-moderation-labels) on the **exact bid event ID**. An edit changes that ID. A single label event may target several IDs. The newest observed verdict in each namespace counts. A disallowed or expired result wins a tie.
 
