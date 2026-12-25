@@ -1,15 +1,16 @@
-import { getSession, createClient } from '../components/session.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import { getRelays, getBlossomEndpoints } from '../components/options.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import { getSession, createClient } from '../components/session.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { getRelays, getBlossomEndpoints } from '../components/options.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
 
-import showError from '../components/error.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import { saveAd, deleteAd } from '../components/adstore.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import { lookupConfirmationEndpoint } from '../components/delegates.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import { createCreative } from './creative.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import showError from '../components/error.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { saveAd, deleteAd } from '../components/adstore.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { lookupConfirmationEndpoint } from '../components/delegates.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { trackRelays } from './relay-progress.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { createCreative } from './creative.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
 
 import {bidContext, paymentSettings, loadCampaigns, invalidateCampaigns, pauseCreatives,
-    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
 
 function editorContext(params) {
     if (params.has('campaign')) return {mode:'campaign', id:params.get('campaign')};
@@ -50,10 +51,11 @@ export function mountEditor(view, params = new URLSearchParams()) {
     const template = form.querySelector('#creative-template');
     const summary = form.querySelector('#publish-summary');
     const progress = form.querySelector('#publication-progress');
+    let delivery;
     function stage(label) {
         progress.hidden = !label;
         summary.hidden = Boolean(label);
-        progress.querySelector('span').textContent = label || '';
+        progress.querySelector('#publication-label').textContent = label || '';
     }
     const submit = form.querySelector('#submit');
     const add = form.querySelector('#add-creative');
@@ -316,7 +318,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
             finally { if (current()) setBusy(false); }
         });
         const edited = () => {
-            if (card.syncedLive && !card.published && !card.view.dataset.edited) {
+            if (card.published) return;
+            if (card.syncedLive && !card.view.dataset.edited) {
                 confirmation.exclude(card.source.id);
             }
             card.view.dataset.edited = 'true';
@@ -389,6 +392,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 ensureCurrent();
             }
             const group = groupIdentity();
+            let allowPartial = false;
             for (const card of drafts) {
                 ensureCurrent();
                 selected = card;
@@ -409,12 +413,14 @@ export function mountEditor(view, params = new URLSearchParams()) {
                     if (delay > 0) await new Promise(resolve => setTimeout(resolve,delay));
                     ensureCurrent();
                 }
+                delivery = trackRelays(progress, cards.indexOf(card) + 1, card !== drafts.at(-1), allowPartial);
                 const signed = await ads.publish(
                     {...data,adId:card.stored.data.adId,campaignId:group.id,campaignName:group.name},
                     (attempts, done) => {
                         if (current()) stage(done ? 'Signing and publishing…' :
                             'Proof of work · ' + attempts.toLocaleString() + ' attempts');
-                    }
+                    },
+                    delivery.report
                 );
                 ensureCurrent();
                 const previous = card.replaces;
@@ -434,6 +440,9 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 if (record?.data.paused) await deleteAd(record.data.paused.id);
                 await retireDraft(ads, record);
                 card.stored = null;
+                if (await delivery.wait()) allowPartial = true;
+                delivery.close();
+                delivery = null;
             }
             if (!current()) return;
             if (drafts.some(card => card.confirmation.enabled)) {
@@ -452,6 +461,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 focusCard(selected);
             }
         } finally {
+            delivery?.close();
+            delivery = null;
             if (current()) { stage(null); setBusy(false); refresh(); }
         }
     }
@@ -635,6 +646,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
     });
     return () => {
         active = false;
+        delivery?.close();
         client?.close();
         confirmation.dispose();
         for (const card of cards) card.dispose();

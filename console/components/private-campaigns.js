@@ -1,7 +1,7 @@
-import {getSession, createClient} from './session.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import {getConfig, getRelays, getBlossomEndpoints} from './options.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import {newCampaignId, campaignIdentity, groupCampaigns} from './campaigns.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
-import {getAds, deleteAd} from './adstore.js?v=e6f98528c824e2fcb6ac43a161f5a6e5141af357';
+import {getSession, createClient} from './session.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import {getConfig, getRelays, getBlossomEndpoints} from './options.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import {newCampaignId, campaignIdentity, groupCampaigns} from './campaigns.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import {getAds, deleteAd} from './adstore.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
 
 // One replaceable, self-encrypted record per creative. File fragments use independent
 // keys so a failed update can never overwrite the last complete draft.
