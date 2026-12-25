@@ -42,7 +42,7 @@ The delegate MUST sign the profile with the same key named in the bid's `D` tag.
   "tags": [
     ["t", "nip-ad:delegate"]
   ],
-  "content": "{\"nostrads:bid_difficulty\":8,\"website\":\"https://delegate.example.org\",\"nostrads:interaction_confirmation\":{\"url\":\"https://delegate.example.org/confirm\"},\"about\":\"Handles ad offers and Lightning payouts.\",\"name\":\"Example Delegate\",\"nostrads:fees\":\"2000:0.02:10000\"}"
+  "content": "{\"nostrads:bid_difficulty\":8,\"website\":\"https://delegate.example.org\",\"nostrads:interaction_confirmation\":{\"url\":\"https://delegate.example.org/api/conversions/record\"},\"about\":\"Handles ad offers and Lightning payouts.\",\"name\":\"Example Delegate\",\"nostrads:fees\":\"2000:0.02:10000\"}"
 }
 ```
 
@@ -52,7 +52,7 @@ The delegate MUST sign the profile with the same key named in the bid's `D` tag.
 | `website`, `picture` | Optional public links. |
 | `nostrads:bid_difficulty` | Minimum NIP-13 work in bits for each new signed revision. The reference delegate supports 1–22 bits. The console uses 16 if the profile omits the field. |
 | `nostrads:fees` | Service fee in the form `min_msats:rate:max_msats`. Use `0:0:0` for free service. Absence means the fee is unknown. |
-| `nostrads:interaction_confirmation.url` | Optional HTTPS URL with path exactly `/confirm` and no credentials, query or fragment. Omit the capability if disabled. |
+| `nostrads:interaction_confirmation.url` | Complete HTTPS endpoint chosen by the delegate. The delegate chooses the path, including the root. Omit this capability when confirmation is disabled. See [Confirmation request](#confirmation-request). |
 
 The fee is `floor(bid × rate)` clamped between the nonnegative minimum and maximum. The rate is a decimal fraction from 0 to 1. In this example the delegate charges 2% with a minimum of 2 sats and a maximum of 10 sats. A delegate MUST NOT include wallet connections or confirmation secrets in its public profile.
 
@@ -77,9 +77,11 @@ Kind 30100 carries one creative. The example offers 21 sats, allows a reservatio
     ["D", "<delegate-key>", "<NIP-44 encrypted delegation>"],
     ["nonce", "291", "8"]
   ],
-  "content": "{\"payload\":\"Visit\",\"call_to_action\":\"Visit\",\"max_routing_fee_msats\":1000,\"max_payouts\":3,\"link\":\"https://advertiser.example/tour?lang=en#pricing\",\"payout_reset_interval\":300,\"description\":\"Test campaign\",\"hold_time\":120,\"bid\":21000,\"conversion_days\":7,\"interaction_confirmation\":true}"
+  "content": "{\"payload\":\"Visit\",\"call_to_action\":\"Visit\",\"max_routing_fee_msats\":1000,\"max_payouts\":3,\"link\":\"https://advertiser.example/visit?lang=en#pricing\",\"payout_reset_interval\":300,\"description\":\"Test campaign\",\"hold_time\":120,\"bid\":21000,\"conversion_days\":7,\"interaction_confirmation\":true}"
 }
 ```
+
+Here `tour` is the example creative ID chosen by the advertiser. Wherever this example uses `tour` as a tag value, an address suffix or a tracking field, substitute the value of the bid’s `d` tag. The optional [campaign ID](#campaign) groups multiple creatives, each with its own `d`. The landing page path is independent of both IDs.
 
 ### Bid content
 
@@ -162,6 +164,7 @@ A rating expresses the delegate’s confidence that an interaction will result i
     ["l", "3654", "org.ngengine.nostrads.performance"],
     ["a", "30100:<advertiser-key>:tour"],
     ["sample", "100"],
+    ["outcome", "4000", "20"],
     ["expiration", "1798151799"]
   ],
   "content": ""
@@ -191,8 +194,15 @@ A rating expresses the delegate’s confidence that an interaction will result i
 | `a` | Exact `30100:author:d` for all revisions of one creative |
 | `p` | Advertiser public key for all its creatives observed by this delegate |
 | `outcome` | Optional observed payment rate for the last complete ten-minute interval, from 0 to 10,000 in ten-thousandths, followed by its own sample band |
-| `sample` | Lower bound on the number of observations. Allowed bands are 20, 50, 100, 250, 500, 1,000 and 5,000 |
+| `sample` | Lower bound on the effective number of interactions behind the rating. Allowed bands are 20, 50, 100, 250, 500, 1,000 and 5,000 |
 | `expiration` | Unix timestamp exactly 20 minutes after the label was created |
+
+**Reading the creative example**
+
+- `["sample", "100"]` describes the evidence behind the rating in `l`. Round down to the largest supported band. For example, 137 effective observations fall in the 100 band. A delegate may give less weight to older or repeated observations. Below 20 observations there is no label.
+- `["outcome", "4000", "20"]` covers interactions whose deadlines fell in the last complete ten-minute interval. For example, 10 payments out of 25 resolved interactions give 40%, encoded as `4000`. The 25 observations fall in the 20 band. Use the actual resolved count when calculating the rate and truncate to a whole number of ten-thousandths. Count expired unconfirmed interactions as unpaid and leave pending outcomes out. Omit this tag if fewer than 20 effective outcomes are known.
+
+A client can compare an earlier rating with the next interval’s reported outcome for the same delegate and target. Both figures come from the delegate. They provide no independent proof of payment.
 
 Use exactly one target, either `a` or `p`. Do not add `e`, `r` or `t` tags to these reports. Use one namespace, one rating, one sample band, one expiration and at most one `outcome`. Keep `content` empty. Never include a viewer key, an offer ID, an invoice or the advertiser's private conversion rule. A signature authenticates the issuer. It cannot prove the rating is accurate.
 
@@ -387,7 +397,7 @@ Advertiser         Delegate               Viewer           Advertiser website
 
 ## Tracking interactions
 
-The signed `link` is the advertiser’s ordinary HTTPS destination, for example `https://advertiser.example/tour?lang=en#pricing`. At activation the viewer appends three fields to the URL fragment. Preserve the query and any existing fragment. Use `#` for a new fragment and `&` after existing fragment content. The prefix `nostrads-bid-` is reserved for these fields.
+The signed `link` is the advertiser’s ordinary HTTPS destination, for example `https://advertiser.example/visit?lang=en#pricing`. At activation the viewer appends three fields to the URL fragment. Preserve the query and any existing fragment. Use `#` for a new fragment and `&` after existing fragment content. The prefix `nostrads-bid-` is reserved for these fields.
 
 | Field | Value |
 | --- | --- |
@@ -396,7 +406,7 @@ The signed `link` is the advertiser’s ordinary HTTPS destination, for example 
 | `nostrads-bid-offer` | Signed offer event ID, in lowercase hex |
 
 ```text
-https://advertiser.example/tour?lang=en#pricing&nostrads-bid-author=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&nostrads-bid-d=tour&nostrads-bid-offer=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+https://advertiser.example/visit?lang=en#pricing&nostrads-bid-author=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&nostrads-bid-d=tour&nostrads-bid-offer=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ```
 
 The website reads `location.hash.slice(1)` with `URLSearchParams`. Require exactly one of each field, verify the expected advertiser and look up the decoded creative identifier in the campaign’s own route table. Ignore unknown or ambiguous values. The advertiser configures the destination for each route. Never accept a delegate URL or a credential from the fragment.
@@ -407,7 +417,7 @@ When `interaction_confirmation` is true the advertiser chooses what qualifies, s
 
 ### Confirmation request
 
-Send an HTTPS POST to the delegate’s advertised `/confirm` endpoint with `Content-Type: application/json`. Do not include query parameters. The following example uses a fictitious secret.
+Send an HTTPS POST with `Content-Type: application/json` to the complete `nostrads:interaction_confirmation.url` in the delegate’s signed profile. For the [example profile](#delegate-profiles-and-fees) the destination is `https://delegate.example.org/api/conversions/record`. Preserve the configured path, including any trailing slash. Do not append `/confirm` or follow redirects. Use an absolute HTTPS URL of at most 2,048 characters without credentials, dot segments, query or fragment. The following example uses a fictitious secret.
 
 ```json
 {
