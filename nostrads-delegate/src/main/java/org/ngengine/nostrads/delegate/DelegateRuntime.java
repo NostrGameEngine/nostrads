@@ -98,7 +98,8 @@ public final class DelegateRuntime implements AutoCloseable {
                     new InetSocketAddress(
                         (String) config.getOrDefault("confirmationBind", "127.0.0.1"),
                         Math.toIntExact(Settings.amount(config.getOrDefault("confirmationPort", 8090)))
-                    )
+                    ),
+                    (String) config.get("confirmationUrl")
                 )
                 : null;
     }

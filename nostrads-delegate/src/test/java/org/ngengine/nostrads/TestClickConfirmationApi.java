@@ -70,9 +70,19 @@ public class TestClickConfirmationApi {
                 confirmations.incrementAndGet();
             }
         };
-        try (ClickConfirmationApi api = new ClickConfirmationApi(service, new InetSocketAddress("127.0.0.1", 0))) {
+        String path = "/api/v2/conversions/record%20visit";
+        try (
+            ClickConfirmationApi api = new ClickConfirmationApi(
+                service,
+                new InetSocketAddress("127.0.0.1", 0),
+                "https://delegate.example" + path
+            )
+        ) {
             api.start();
-            String url = "http://127.0.0.1:" + api.getPort() + ClickConfirmationApi.PATH;
+            String origin = "http://127.0.0.1:" + api.getPort();
+            String url = origin + path;
+            assertEquals(404, send(origin + "/confirm", "OPTIONS", null).statusCode());
+            assertEquals(404, send(url + "/extra", "OPTIONS", null).statusCode());
             Response preflight = send(url, "OPTIONS", null);
             assertEquals(204, preflight.statusCode());
             assertEquals("*", preflight.origin());

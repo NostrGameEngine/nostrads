@@ -660,7 +660,7 @@ try {
     await page.setViewportSize({width:1366,height:900});
     const alternateKey = key(30);
     const alternate = profile(alternateKey, now, [['t','nip-ad:delegate']], {
-        name:'Second delegate', 'nostrads:bid_difficulty': 8, 'nostrads:interaction_confirmation': {url:'https://second.example/confirm'}
+        name:'Second delegate', 'nostrads:bid_difficulty': 8, 'nostrads:interaction_confirmation': {url:'https://second.example/v2/orders/received'}
     });
     additionalDelegates.push(alternate);
     await page.goto(runtime.base+'/src/console/?creative-test#new');
@@ -775,7 +775,7 @@ try {
         assert(sharedHtml.includes(marker));
         const delegated = bid.tags.find(tag=>tag[0]==='D');
         assert.equal(delegated[1], index === 0 ? walletPubkey : alternate.pubkey);
-        assert(sharedHtml.includes(index === 0 ? 'https://delegate.example/confirm' : 'https://second.example/confirm'));
+        assert(sharedHtml.includes(index === 0 ? 'https://delegate.example/confirm' : 'https://second.example/v2/orders/received'));
         const sharedKey = secp256k1.getSharedSecret(index === 0 ? walletKey : alternateKey,'02'+bid.pubkey).slice(1);
         const settings = JSON.parse(decrypt(delegated[2], 'nip44_v2', sharedKey));
         assert.equal(settings.dailyBudget,[12000,22000][index]);
@@ -797,7 +797,7 @@ try {
         await landingPage.goto('about:blank');
         const url = new URL(JSON.parse(bid.content).link);
         url.hash = 'nostrads-bid-author='+bid.pubkey+'&nostrads-bid-d='+creativeId(bid)+'&nostrads-bid-offer='+offerId;
-        const path = bid === pair[0] ? 'https://delegate.example/confirm' : 'https://second.example/confirm';
+        const path = bid === pair[0] ? 'https://delegate.example/confirm' : 'https://second.example/v2/orders/received';
         await Promise.all([landingPage.waitForResponse(path),landingPage.goto(url.href)]);
         assert.deepEqual(submissions.splice(0),[path]);
     }

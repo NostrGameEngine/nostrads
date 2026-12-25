@@ -1,10 +1,12 @@
 import {safeLinkUrl} from '../ad-render.js';
 
 export function confirmationEndpoint(profile) {
-    const capability = profile?.['nostrads:interaction_confirmation'];
-    if (!safeLinkUrl(capability?.url)) return null;
-    const url = new URL(capability.url);
-    return url.pathname === '/confirm' && !url.search && !url.hash ? url.href : null;
+    const endpoint = profile?.['nostrads:interaction_confirmation']?.url;
+    if (!safeLinkUrl(endpoint) || !/^https:\/\/[^/]/i.test(endpoint)) return null;
+    // Keep the advertised path intact. Browsers silently resolve dot segments.
+    if (/[?#\\\s]/.test(endpoint) || /^https:\/\/[^/]*@/i.test(endpoint) ||
+        /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(endpoint)) return null;
+    return endpoint;
 }
 
 function randomId() {

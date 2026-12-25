@@ -35,6 +35,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Map;
@@ -42,6 +43,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.ngengine.nostrads.client.services.delegate.ClickReceiver;
+import org.ngengine.nostrads.protocol.AdProfileMetadata;
 import org.ngengine.platform.NGEPlatform;
 
 /**
@@ -49,7 +51,7 @@ import org.ngengine.platform.NGEPlatform;
  */
 public final class ClickConfirmationApi implements AutoCloseable {
 
-    public static final String PATH = "/confirm";
+    private final String path;
     private final ClickReceiver delegate;
     private final HttpServer server;
     private final ThreadPoolExecutor executor = new ThreadPoolExecutor(
@@ -60,11 +62,15 @@ public final class ClickConfirmationApi implements AutoCloseable {
         new ArrayBlockingQueue<>(128)
     );
 
-    public ClickConfirmationApi(ClickReceiver delegate, InetSocketAddress address) throws IOException {
+    public ClickConfirmationApi(ClickReceiver delegate, InetSocketAddress address, String endpoint) throws IOException {
+        URI uri = URI.create(AdProfileMetadata.confirmationEndpoint(endpoint));
+        String rawPath = URI.create(uri.toASCIIString()).getRawPath();
+        this.path = rawPath.isEmpty() ? "/" : rawPath;
         this.delegate = delegate;
         server = HttpServer.create(address, 64);
         server.setExecutor(executor);
-        server.createContext(PATH, this::handle);
+        // HttpServer matches prefixes. Check the exact encoded path before handling CORS or a confirmation.
+        server.createContext("/", this::handle);
     }
 
     public void start() {
@@ -82,7 +88,7 @@ public final class ClickConfirmationApi implements AutoCloseable {
             exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "POST, OPTIONS");
             exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
             exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-            if (!PATH.equals(exchange.getRequestURI().getPath()) || exchange.getRequestURI().getRawQuery() != null) {
+            if (!path.equals(exchange.getRequestURI().getRawPath()) || exchange.getRequestURI().getRawQuery() != null) {
                 respond(exchange, 404, "not_found");
                 return;
             }

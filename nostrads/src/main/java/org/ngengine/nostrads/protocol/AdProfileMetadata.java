@@ -58,9 +58,11 @@ public final class AdProfileMetadata {
             uri.getUserInfo() != null ||
             uri.getRawQuery() != null ||
             uri.getRawFragment() != null ||
-            !"/confirm".equals(uri.getPath())
+            uri.getPort() > 65535 ||
+            endpoint.length() > 2048 ||
+            uri.getRawPath().matches("(?i).*/(?:\\.|%2e){1,2}(?:/.*)?")
         ) {
-            throw new IllegalArgumentException("Confirmation URL must be an HTTPS /confirm endpoint");
+            throw new IllegalArgumentException("Use an absolute HTTPS confirmation URL without credentials, query or fragment");
         }
         return endpoint;
     }

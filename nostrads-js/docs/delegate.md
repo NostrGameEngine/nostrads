@@ -34,7 +34,7 @@ With `--id main`, the equivalent environment variables are `NOSTRADS_DELEGATE_MA
 
 ## Enable website confirmation
 
-Set `--confirmation-url` to an HTTPS endpoint such as `https://delegate.example.org/confirm`. The path must be exactly `/confirm`, with no credentials, query or fragment. Route it to `http://127.0.0.1:8090/confirm` inside the container. The service advertises the capability in its [signed profile](protocol.html#delegate-profiles-and-fees).
+Set `--confirmation-url` or `NOSTRADS_CONFIRMATION_URL` to your full HTTPS endpoint, for example `https://delegate.example.org/api/conversions/record`. The delegate listens on the exact path you choose. Forward that path unchanged to `http://127.0.0.1:8090/api/conversions/record` inside the container. Omit credentials, query parameters and fragments. If you change the public URL, update the confirmation code on each advertiser website. The service advertises the capability in its [signed profile](protocol.html#delegate-profiles-and-fees).
 
 For the provided Compose setup, set `DELEGATE_CONFIG_FILE` and `DELEGATE_KEY_FILE` to absolute host paths readable by UID 10001. Use a private key file with mode 0400 or 0600. Set `NOSTRADS_CONFIRMATION_URL` and the private `TUNNEL_TOKEN` in `nostrads-delegate/.env`. The container runs the tunnel when configured. After building the JAR, run the following command.
 
