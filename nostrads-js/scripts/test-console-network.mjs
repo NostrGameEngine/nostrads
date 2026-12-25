@@ -1109,6 +1109,15 @@ try {
     await cleanLogin();
     const legacy = page.locator('.campaign-line').filter({has:page.locator('.campaign-name',{hasText:'Legacy collection'})});
     assert.match(await legacy.textContent(),/Republish/);
+    await legacy.locator('.campaign-toggle').click();
+    const previousRows = page.locator('.campaign-group').filter({has:legacy}).locator('.campaign-variants .campaign-line');
+    const beforeUpgrade = published.length;
+    await previousRows.first().getByRole('button',{name:'Preview creative'}).click();
+    await page.waitForFunction(()=>document.querySelector('dialog[open] [data-field="preview"]')?.style.backgroundImage.includes('blob:'));
+    await modal.locator('[data-field="preview"]').click();
+    assert.equal(context.pages().length,1);
+    assert.equal(published.length,beforeUpgrade);
+    await page.keyboard.press('Escape');
     await legacy.getByRole('button',{name:'Edit campaign'}).click();
     await page.locator('#adForm:visible').waitFor();
     await page.waitForFunction(()=>Array.from(document.querySelectorAll('#creative-list [name="nwc"]')).filter(el=>el.value && !el.disabled).length===3,null,{timeout:13000}).catch(async e=>{

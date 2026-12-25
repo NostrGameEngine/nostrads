@@ -87,7 +87,7 @@ AdsDisplayClient client = new AdsDisplayClient(pool, viewer, taxonomy, penalties
 
 Use `List.of()` for text only. Each entry is an exact HTTPS origin, including any nonstandard port. This setting leaves the landing URL unchanged.
 
-In the image renderer, load `client.getImageOrigins().imageUrl(bid)` with redirects disabled. The method returns `null` for text or an unsupported image. For Blossom Band, the client can derive a direct URL on `image.nostr.build` from the blob hash when both providers are allowed. The account subdomain must match the advertiser’s npub or be explicitly listed. The signed bid stays intact.
+In the image renderer, load `client.getImageOrigins().imageUrl(bid)` with redirects disabled. The method returns `null` for text or an unsupported image. For Blossom Band, the client can derive a direct URL on `image.nostr.build` from the blob hash when both providers are allowed. The account subdomain must match the advertiser’s npub or be explicitly listed. For `24242.io` blobs, allow both `https://24242.io` and `https://c.24242.io` to resolve the direct path from the digest. The signed bid stays intact.
 
 ## Languages and categories
 

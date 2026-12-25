@@ -278,6 +278,9 @@ export async function testSite(runtime, page) {
         await session.login('extension', '', '', [], () => {});
         const options = await import('/src/console/components/options.js');
         const defaults = await options.getImageOrigins();
+        const blob = '/012abc' + 'e'.repeat(58) + '.png';
+        const resolved = options.previewImageUrl('https://24242.io' + blob, defaults);
+        if (resolved !== 'https://c.24242.io/012/abc' + blob) throw new Error('Missing 24242 preview');
         localStorage.setItem(await options.localStorageKey('relays'), JSON.stringify(['wss://custom.example']));
         localStorage.setItem(await options.localStorageKey('blossom'), JSON.stringify(['https://custom.example']));
         const custom = { relays: await options.getRelays(), images: await options.getImageOrigins() };

@@ -29,6 +29,8 @@ public final class ImageOrigins {
 
     private static final String BAND = "https://blossom.band";
     private static final String BUILD = "https://image.nostr.build";
+    private static final String BLOSSOM_24242 = "https://24242.io";
+    private static final String CDN_24242 = "https://c.24242.io";
     private static final Pattern BLOB = Pattern.compile("/[a-fA-F0-9]{64}(?:\\.[a-zA-Z0-9]+)?");
 
     public static final List<String> DEFAULTS;
@@ -36,6 +38,7 @@ public final class ImageOrigins {
     static {
         List<String> origins = new ArrayList<>(AdNetwork.DEFAULT_BLOSSOM_SERVERS);
         origins.add(BUILD);
+        origins.add(CDN_24242);
         origins.add("https://cdn.azzamo.media");
         DEFAULTS = List.copyOf(origins);
     }
@@ -101,6 +104,13 @@ public final class ImageOrigins {
         String source = origin(uri);
         if (source == null) return null;
         boolean listed = allowed.contains(source);
+
+        // 24242 shards by the first six digest characters. Build the exact CDN
+        // path without following the upload server's redirect or forwarding its query.
+        String path = uri.getRawPath();
+        if (listed && source.equals(BLOSSOM_24242) && allowed.contains(CDN_24242) && BLOB.matcher(path).matches()) {
+            return CDN_24242 + "/" + path.substring(1, 4) + "/" + path.substring(4, 7) + path;
+        }
 
         // Blossom Band redirects these blobs to nostr.build. Derive the CDN path locally
         // from the digest, so an untrusted redirect can never choose the next host.

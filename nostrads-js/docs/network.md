@@ -25,11 +25,11 @@ Keep at least one relay in common with the delegate and publishers you want to r
 | --- | --- |
 | `https://blossom.band` | `https://image.nostr.build` |
 | `https://blossom.azzamo.media` | `https://cdn.azzamo.media` |
-| `https://24242.io` | Direct |
+| `https://24242.io` | `https://c.24242.io` |
 | `https://blossom.primal.net` | Direct |
 | `https://blossom.yakihonne.com` | Direct |
 
-The display client skips unlisted images before making an offer. The browser requests the selected image without credentials or a referrer and rejects redirects. For a Blossom Band blob, the client can use the approved delivery host directly. Each delivery host can see the viewer’s IP address. The landing page opened on interaction is independent of the image host policy.
+The display client skips unlisted images before making an offer. The browser requests the selected image without credentials or a referrer and rejects redirects. For Blossom Band and 24242 blobs, the client can use the approved delivery host directly. Each delivery host can see the viewer’s IP address. The landing page opened on interaction is independent of the image host policy.
 
 ## Advertiser console
 

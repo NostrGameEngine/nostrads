@@ -96,6 +96,21 @@ public class TestImageOrigins {
     }
 
     @Test
+    public void resolves24242BlobsOnlyWhenBothOriginsAreAllowed() throws Exception {
+        String origin = "https://24242.io";
+        String cdn = "https://c.24242.io";
+        String blob = "/012abc" + "e".repeat(58) + ".png";
+        String payload = origin + blob + "?download=1#preview";
+        AdBidEvent ad = bid("image/png", payload);
+        assertEquals(cdn + "/012/abc" + blob, defaults.imageUrl(ad));
+        assertEquals(payload, ad.getPayload());
+        assertEquals(payload, new ImageOrigins(List.of(origin)).imageUrl(ad));
+        assertNull(new ImageOrigins(List.of(cdn)).imageUrl(ad));
+        assertNull(defaults.imageUrl(bid("image/png", "https://other.24242.io" + blob)));
+        assertEquals(origin + "/file.png", defaults.imageUrl(bid("image/png", origin + "/file.png")));
+    }
+
+    @Test
     public void resolvesOnlyTheAdvertisersBlossomAliasToTheApprovedCdn() throws Exception {
         String blob = "/" + "a".repeat(64) + ".png";
         String origin = "https://" + signer.getPublicKey().await().asBech32() + ".blossom.band";

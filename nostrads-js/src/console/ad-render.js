@@ -121,7 +121,8 @@ function render(
         rendered = true;
     };
 
-    if (actionType !== "interaction") {
+    // Old bids can still be inspected in the advertiser's non-interactive preview.
+    if (actionType !== "interaction" && !(options.noLink && actionType === "click")) {
         errorCallback("Unsupported ad action");
         return disposer;
     }
