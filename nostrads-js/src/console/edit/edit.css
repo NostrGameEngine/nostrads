@@ -267,18 +267,20 @@
 [data-field="click-confirmation-status"][data-state="loading"] { color: var(--muted); }
 .creative input, .creative textarea, .creative select { scroll-margin-block: 110px; }
 .publication-status { min-width: 0; flex: 1; }
-#publication-progress:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 13px; }
-#publication-progress [role="status"] { display: grid; flex: 1 1 18rem; gap: 6px; }
-#publication-progress progress { display: block; width: 100%; height: 8px; accent-color: var(--bar-color, var(--accent)); }
+#publication-progress { width: min(440px, calc(100vw - 32px)); }
+#publication-title { margin: 0; font-size: 20px; }
+#publication-creative { color: var(--muted); font-size: 14px; }
+#publication-label { font-size: 13px; font-variant-numeric: tabular-nums; }
+#publication-progress progress { display: block; width: 100%; margin: 18px 0 10px; height: 8px; }
 #publication-progress progress[value] { appearance: none; background: #ffffff20; border: 0; border-radius: 4px; overflow: hidden; }
 #publication-progress progress[value]::-webkit-progress-bar { background: transparent; }
 #publication-progress progress[value]::-webkit-progress-value { background: var(--bar-color, var(--accent)); }
 #publication-progress progress[value]::-moz-progress-bar { background: var(--bar-color, var(--accent)); }
 #publication-progress.relay-warning { --bar-color: #f4bc64; }
-#relay-warning { color: #e5c38d; line-height: 1.45; }
-#continue-publication { background: var(--bar-color); white-space: nowrap; }
-.editor-actions:has(#publication-progress:not([hidden])) .editor-action-buttons > :not(#submit),
-.editor-actions:has(#continue-publication:not([hidden])) .editor-action-buttons { display: none; }
+#relay-warning { margin-top: 20px; color: #f3cb8c; line-height: 1.5; text-wrap: balance; }
+#publication-decision { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+#publication-decision button { min-width: 80px; }
+#continue-publication { background: var(--bar-color); }
 .conversion-window:not([hidden]) { display: grid; gap: 6px; }
 .conversion-window input { max-width: 8rem; }
 #campaign-sync { font-size: 13px; line-height: 1.45; color: var(--paper); }
@@ -314,7 +316,7 @@
     .topbar { gap: 6px; }
     .account-actions button { white-space: nowrap; }
     .topbar > span { line-height: 1.4; }
-    .editor-actions:not(:has(#publication-progress:not([hidden]))) { position: static; }
+    .editor-actions { position: static; }
 }
 
 [data-field="confirmation-secret-label"] { overflow-wrap: anywhere; max-width: 100%; }

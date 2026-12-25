@@ -12,7 +12,7 @@ import { getAds } from './components/adstore.js';
 import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js';
 import { loadCampaigns, openCampaign, pauseCreatives, invalidateCampaigns } from './components/private-campaigns.js';
 import connectQr from './components/connect-qr.js';
-import {loadDelegateDirectory} from './components/delegates.js?v=9';
+import {loadDelegateDirectory} from './components/delegates.js?v=10';
 import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js';
 
 const workspace = document.querySelector('#workspace');
@@ -549,8 +549,8 @@ async function renderRoute() {
         workspace.innerHTML = '<p role="status">Loading campaign editor…</p>';
         try {
             const [{ mountEditor }, response] = await Promise.all([
-                import('./edit/edit.js?v=9'),
-                fetch(new URL('./edit/form.html?v=9', import.meta.url)),
+                import('./edit/edit.js?v=10'),
+                fetch(new URL('./edit/form.html?v=10', import.meta.url)),
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (epoch !== generation || getSession() !== account) return;

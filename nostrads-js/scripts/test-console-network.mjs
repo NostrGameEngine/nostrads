@@ -553,11 +553,11 @@ try {
     }
     await page.locator('#submit:enabled').waitFor();
     assert.equal(await page.locator('.creative [name="description"]').first().inputValue(), 'Edited while offline');
-    assert.match(await page.locator('#publish-summary').textContent(), /^1 ready to edit/,
+    assert.match(await page.locator('#publish-summary').textContent(), /^1 creative to publish/,
         'an untouched live sibling must not be queued for replacement');
     await page.locator('.creative').last().evaluate(card => { card.open = true; });
     await page.locator('.creative [name="description"]').last().fill('Edited after refresh');
-    assert.match(await page.locator('#publish-summary').textContent(), /^2 ready to edit/);
+    assert.match(await page.locator('#publish-summary').textContent(), /^2 creatives to publish/);
     await page.locator('#campaigns-nav').click();
     await waitForCampaigns();
     assert.equal(campaigns.length, 2);
@@ -617,7 +617,7 @@ try {
     assert.equal(await campaignHTML(), browserSnippet, 'an unconfirmed creative changed the campaign script');
     const editableSquare = page.locator('.creative').filter({hasText:'Square text creative'});
     if (!await editableSquare.evaluate(card=>card.open)) await editableSquare.locator('summary').first().click();
-    await editableSquare.locator('.edit-creative').click();
+    assert(await editableSquare.locator('.edit-creative').isHidden());
     await editableSquare.locator('[name="description"]:enabled').waitFor();
     const squareText = editableSquare.locator('[data-field="payloadText"]');
     assert.equal(await squareText.inputValue(), 'New arrival');
@@ -1067,6 +1067,7 @@ try {
     await groupRow.getByRole('button',{name:'Edit campaign'}).click();
     await page.locator('#adForm:visible').waitFor();
     assert.equal(await page.locator('#toggle-campaign').innerText(),'Resume campaign');
+    await page.locator('#toggle-campaign:enabled').waitFor();
     assert.equal(await field(second,'nwc').inputValue(),customWallet);
     assert(await field(first,'clickConfirmation').isChecked());
     assert.equal(await cards.count(),3);
@@ -1182,34 +1183,38 @@ try {
     privateEvents.delete(unreadable);
     silentReads = false;
     holdFirstAck = true;
-    const proceed = page.getByRole('button',{name:'Continue anyway'});
+    const publication = page.getByRole('dialog',{name:'Publish campaign'});
+    const proceed = publication.getByRole('button',{name:'Yes', exact:true});
+    const stop = publication.getByRole('button',{name:'No', exact:true});
     const warning = page.locator('#relay-warning');
     const meter = page.locator('#publication-progress progress');
     const counts = () => meter.evaluate(el => [el.value,el.max]);
     await page.locator('#submit').click();
     await warning.waitFor({timeout:12000});
-    assert.deepEqual(await counts(), [0,2]);
-    assert.match(await warning.innerText(), /2 relays are slow/);
+    assert(await publication.evaluate(el=>el.matches(':modal')));
+    assert.deepEqual(await counts(), [5,16]);
+    assert.match(await warning.innerText(), /Waiting for a relay/);
+    assert(await stop.isHidden());
     assert(await proceed.isHidden(), 'no bypass before a positive ACK');
     assert(await page.locator('#submit').isDisabled());
     confirmFirst();
     await proceed.waitFor();
-    assert.deepEqual(await counts(), [1,2]);
-    assert.match(await warning.innerText(), /1 relay is slow/);
+    assert.deepEqual(await counts(), [5.5,16]);
+    assert.equal(await warning.innerText(), 'Published, but some relays haven’t responded. Continue anyway?');
     assert.equal(delayedBids.length, 1);
     // A late second ACK resumes automatically. The next creative waits in turn.
     delayedBids[0](true);
-    await page.waitForFunction(() => document.querySelector('#publication-label').innerText.includes('Creative 2'));
+    await page.waitForFunction(() => document.querySelector('#publication-creative').innerText.includes('Creative 2'));
     assert(await proceed.isHidden());
     await proceed.waitFor();
     assert.equal(delayedBids.length, 2);
-    assert.deepEqual(await counts(), [1,2]);
+    assert.deepEqual(await counts(), [10.5,16]);
     assert(await page.locator('#publication-progress.relay-warning').isVisible());
     for (const width of [1366,390]) {
         await page.setViewportSize({width,height:900});
-        const footer = page.locator('.editor-actions');
-        assert(await footer.evaluate(el=>el.scrollWidth <= el.clientWidth));
-        await footer.screenshot({path:new URL(`../build/qa/relay-progress-${width}.png`,import.meta.url).pathname});
+        assert(await publication.evaluate(el=>el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+        assert(await stop.isVisible());
+        await publication.screenshot({path:new URL(`../build/qa/relay-progress-${width}.png`,import.meta.url).pathname});
     }
     await proceed.click();
     await page.locator('#submit').waitFor({state:'hidden',timeout:12000});
@@ -1224,6 +1229,57 @@ try {
     assert(republished.every(event=>verifyEvent(event) && tag(event,'k')==='interaction' && tag(event,'nonce')));
     const originalHtml = await campaignHTML();
     for(const event of republished) assert(originalHtml.includes(creativeId(event)));
+    // A slow relay and an unrelated unreadable draft must not lock a published creative.
+    privateEvents.set(unreadable, signEvent({
+        kind:30078, created_at:now, tags:[['d',unreadable],['t','nostrads:live:draft']], content:'unreadable'
+    }, key(1)));
+    silentReads = true;
+    await cleanLogin(false);
+    // Keep the owner's signer busy while the editor loads public fields.
+    await page.evaluate(async () => {
+        const {default: api} = await import('/src/console/nostr-ads.js');
+        const create = api.newAdvertiserClient;
+        const gate = new Promise(resolve => { window.releaseSettings = resolve; });
+        api.newAdvertiserClient = (...args) => {
+            const client = create(...args);
+            const read = client.getCreativeSettings;
+            client.getCreativeSettings = async event => {
+                await gate;
+                if (!window.signerRetried) {
+                    window.signerRetried = true;
+                    throw new Error('Declined by signer');
+                }
+                return read(event);
+            };
+            return client;
+        };
+    });
+    await legacy.getByRole('button',{name:'Edit campaign'}).click();
+    await page.locator('#adForm:visible').waitFor();
+    assert(await page.locator('#campaign-sync').isVisible());
+    await field(first,'description').fill('Edited during sync');
+    assert.equal(await field(first,'nwc').inputValue(), '');
+    await field(first,'dailyBudget').fill('43');
+    assert(await page.locator('#submit').isDisabled());
+    assert(await page.locator('#copy-confirmation-browser').isDisabled());
+    await page.evaluate(() => window.releaseSettings());
+    const retrySettings = first.getByRole('button',{name:'Retry with signer'});
+    await retrySettings.waitFor();
+    assert(await field(first,'description').isEnabled());
+    assert(await field(first,'nwc').isEnabled());
+    assert(await page.locator('#copy-confirmation-browser').isDisabled());
+    await retrySettings.click();
+    await retrySettings.waitFor({state:'hidden'});
+    await page.locator('#submit:enabled').waitFor({timeout:18000});
+    assert.match(await page.locator('#campaign-action-status').innerText(),/private drafts could not be opened/);
+    assert.equal(await field(first,'description').inputValue(), 'Edited during sync');
+    assert.equal(await field(first,'dailyBudget').inputValue(), '43');
+    assert.equal(await field(first,'nwc').inputValue(), customWallet);
+    await page.locator('#copy-confirmation-browser:enabled').waitFor();
+    assert.equal(await campaignHTML(), originalHtml);
+    assert.match(await page.locator('#publish-summary').textContent(), /1 creative to publish/);
+    privateEvents.delete(unreadable);
+    silentReads = false;
     await cleanLogin();
     await legacy.getByRole('button',{name:'Show campaign HTML'}).click();
     await page.locator('#copy-confirmation-browser:enabled').waitFor({timeout:18000}).catch(async e=>{
@@ -1232,7 +1288,7 @@ try {
     });
     assert.equal(await campaignHTML(),originalHtml);
     await first.evaluate(el=>el.open=true);
-    await first.locator('.edit-creative').click();
+    assert(await first.locator('.edit-creative').isHidden());
     await first.locator('[name="description"]:enabled').waitFor();
     assert.equal(await campaignHTML(),originalHtml,'an edit must retain all stable routes');
     await first.locator('[data-field="confirmation-method"]').selectOption('server');
@@ -1241,6 +1297,8 @@ try {
     assert.match(rotated,/^[0-9a-f]{64}$/);
     assert(!originalHtml.includes(rotated) && !(await campaignHTML()).includes(rotated));
     assert((await campaignHTML()).includes('/nostrads/confirm/'));
+    await second.evaluate(el => el.open = true);
+    await field(second,'description').fill('Keep this revision in the editor');
     // Partial consent expires with the previous publish. A refusal before
     // the first OK must not count as a slow relay or unlock the button.
     holdFirstAck = true;
@@ -1248,15 +1306,20 @@ try {
     await warning.waitFor();
     assert.equal(delayedBids.length, 4);
     delayedBids[3](false);
-    await page.waitForFunction(()=>document.querySelector('#relay-warning').innerText.includes('did not confirm'));
-    assert.match(await warning.innerText(), /1 relay is slow/);
+    assert.match(await warning.innerText(), /Waiting for a relay/);
     assert(await proceed.isHidden());
     confirmFirst();
     await proceed.waitFor();
-    assert.deepEqual(await counts(), [1,2]);
-    assert.doesNotMatch(await warning.innerText(), /slow|remaining/);
-    await proceed.click();
+    assert.deepEqual(await counts(), [5.5,11]);
+    assert.equal(await warning.innerText(), 'Published, but some relays didn’t confirm. Continue anyway?');
+    await stop.click();
     await page.locator('#publication-progress').waitFor({state:'hidden'});
+    assert.equal(delayedBids.length, 4, 'No must stop before sending the next creative');
+    assert(await field(first,'description').isDisabled());
+    assert(await field(second,'description').isEnabled());
+    assert.equal(await field(second,'description').inputValue(), 'Keep this revision in the editor');
+    assert(await page.locator('#submit').isEnabled());
+    assert.match(await page.locator('#campaign-action-status').innerText(), /Remaining creatives were not published/);
     config.default_relays = defaults;
     console.log('Relay progress passed for slow, negative and late confirmations, with one decision per publish.');
     const rotatedHtml = await campaignHTML();

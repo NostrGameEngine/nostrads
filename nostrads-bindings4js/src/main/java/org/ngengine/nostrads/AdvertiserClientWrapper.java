@@ -472,35 +472,33 @@ public class AdvertiserClientWrapper extends NostrAds {
                 if (amount <= 0 || amount > 9007199254740991D || Math.rint(amount) != amount) {
                     throw new IllegalArgumentException("Invalid daily budget");
                 }
-                String nwc = (String) settings.get("nwc");
-                callback.accept(TeaVMJsConverter.toJSObject(Map.of("dailyMsats", amount, "nwc", nwc)), null);
+                // One signer prompt per creative restores both the wallet and the
+                // existing website integration. Never invent a replacement secret.
+                Map<String, Object> fields = new HashMap<>();
+                fields.put("dailyMsats", amount);
+                fields.put("nwc", Objects.requireNonNull((String) settings.get("nwc")));
+                if (settings.containsKey("confirmationSecret")) fields.putAll(confirmationSettings(settings));
+                callback.accept(TeaVMJsConverter.toJSObject(fields), null);
             } catch (Exception error) {
                 callback.accept(null, "Could not read the payment settings. Enter the wallet and budget again.");
             }
         });
     }
 
+    private static Map<String, String> confirmationSettings(Map<String, Object> settings) {
+        String secret = (String) settings.get("confirmationSecret");
+        if (secret == null || !secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException(
+            "Invalid confirmation secret"
+        );
+        return Map.of("secret", secret, "mode", "server".equals(settings.get("confirmationMode")) ? "server" : "browser");
+    }
+
     @JSExport
     public void getConfirmationSetup(String eventJson, ConsoleDataCallback callback) {
         ctx.run(() -> {
             try {
-                AdBidEvent bid = ownedBid(eventJson);
-                Map<String, Object> settings = readDelegateSettings(bid);
-                String secret = (String) settings.get("confirmationSecret");
-                if (secret == null || !secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException(
-                    "Invalid confirmation secret"
-                );
-                callback.accept(
-                    TeaVMJsConverter.toJSObject(
-                        Map.of(
-                            "secret",
-                            secret,
-                            "mode",
-                            "server".equals(settings.get("confirmationMode")) ? "server" : "browser"
-                        )
-                    ),
-                    null
-                );
+                Map<String, Object> settings = readDelegateSettings(ownedBid(eventJson));
+                callback.accept(TeaVMJsConverter.toJSObject(confirmationSettings(settings)), null);
             } catch (Exception error) {
                 callback.accept(null, "Could not decrypt setup code. Log in as the campaign owner and try again.");
             }

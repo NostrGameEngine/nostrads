@@ -1,7 +1,7 @@
 import NostrAds from '../nostr-ads.js';
 import {getConfig, getRelays} from './options.js';
 import {safeLinkUrl} from '../ad-render.js';
-import {confirmationEndpoint} from './click-confirmation.js?v=9';
+import {confirmationEndpoint} from './click-confirmation.js?v=10';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,

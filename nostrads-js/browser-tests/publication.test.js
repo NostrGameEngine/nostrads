@@ -91,6 +91,7 @@ export async function runPublicationTests() {
                 error => { settled = true; return {error}; }
             );
             await withTimeout(received, 'relay event');
+            assert(worked, 'the bid reached a relay before proof of work completed');
             await new Promise(resolve => setTimeout(resolve, 25));
             assert(!settled, 'publication settled before the relay acknowledgement');
             assert(JSON.stringify(progress) === '[[0,0,1]]', 'the relay was counted before its reply');

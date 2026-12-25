@@ -1,9 +1,9 @@
 import {safeLinkUrl, safeImageUrl} from '../ad-render.js';
 import {checkDelivery, setupPreview} from './preview.js';
 import { defaultDelegate, getConfig, getImageOrigins } from '../components/options.js';
-import { setupDelegates } from '../components/delegates.js?v=9';
+import { setupDelegates } from '../components/delegates.js?v=10';
 import { setupEndDate, setupWalletBudget } from '../components/wallet-budget.js?v=5';
-import { setupClickConfirmation } from '../components/click-confirmation.js?v=9';
+import { setupClickConfirmation } from '../components/click-confirmation.js?v=10';
 
 // The field name stays the same on every bid. IDs, labels and descriptions are local to each card.
 function bindFields(view, index) {
@@ -61,7 +61,7 @@ function applyDraft(view, {values, file}) {
     }
 }
 
-async function getData(view, client) {
+async function getData(view, client, report) {
     const {values, file} = snapshot(view);
     const data = {...values, actionType: 'interaction', maxPayouts: 3, payoutResetInterval: 3600};
     for (const input of getInputs(view)) {
@@ -75,10 +75,12 @@ async function getData(view, client) {
     }
     if (data.mimeType.startsWith('image/')) {
         if (file) {
+            report('Uploading image to Blossom…');
             const descriptor = await client.uploadImage({imageData: new Uint8Array(await file.arrayBuffer()), mimeType:file.type});
             data.payload = descriptor?.url;
             data.mimeType = file.type;
         }
+        report('Checking image availability…');
         await checkDelivery(data.payload, file);
     }
     return data;
@@ -243,7 +245,7 @@ export function createCreative(template, index) {
                 field('dailyBudget').value = String(context.settings.dailyMsats / 1000);
                 field('nwc').value = context.settings.nwc;
             }
-            if (context.paymentError) {
+            if (context.paymentError || context.deferSettings) {
                 field('nwc').value = '';
                 view.querySelector('[data-field="nwcInfo"]').hidden = true;
             }
@@ -280,8 +282,8 @@ export function createCreative(template, index) {
             confirmation.validate();
             await wallet.beforePublish();
         },
-        async prepare(client) {
-            const data = await getData(view, client);
+        async prepare(client, report) {
+            const data = await getData(view, client, report);
             wallet.validatePublishData(data);
             confirmation.prepare(data);
             const bits = delegates.getSelectedProfile()?.['nostrads:bid_difficulty'] ?? 16;
@@ -297,6 +299,8 @@ export function createCreative(template, index) {
             source = event;
             showSigned(event);
             lock();
+            view.querySelector('[data-field="retry-settings"]').hidden = true;
+            view.querySelector('[data-field="duplicate-note"]').hidden = true;
             field('nwc').value = '';
             field('nwc').dispatchEvent(new Event('input'));
             view.querySelector('[data-field="nwcInfo"]').hidden = true;

@@ -167,7 +167,7 @@ export function bidContext(event, mode, live = false) {
 export async function restoreDraft(client, item) {
     const {data} = item.stored;
     if (data.state === 'paused') return {
-        ...bidContext(data.paused, 'resume'), ...await paymentSettings(client, data.paused), stored:item.stored
+        ...bidContext(data.paused, 'resume'), stored:item.stored
     };
     return {mode:'draft', event:{}, content:{}, stored:item.stored,
         draft:{values:data.values, file:data.file ? await loadFile(client, data.file) : null}};

@@ -4,10 +4,10 @@ import { getRelays, getBlossomEndpoints } from '../components/options.js';
 import showError from '../components/error.js';
 import { saveAd, deleteAd } from '../components/adstore.js';
 import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js';
-import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=9';
-import { lookupConfirmationEndpoint } from '../components/delegates.js?v=9';
-import { trackRelays } from './relay-progress.js';
-import { createCreative } from './creative.js?v=9';
+import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=10';
+import { lookupConfirmationEndpoint } from '../components/delegates.js?v=10';
+import { trackRelays } from './relay-progress.js?v=10';
+import { createCreative } from './creative.js?v=10';
 
 import {bidContext, paymentSettings, loadCampaigns, invalidateCampaigns, pauseCreatives,
     restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js';
@@ -52,11 +52,28 @@ export function mountEditor(view, params = new URLSearchParams()) {
     const summary = form.querySelector('#publish-summary');
     const progress = form.querySelector('#publication-progress');
     let delivery;
-    function stage(label) {
-        progress.hidden = !label;
-        summary.hidden = Boolean(label);
-        progress.querySelector('#publication-label').textContent = label || '';
+    const meter = progress.querySelector('progress');
+    const phase = progress.querySelector('#publication-label');
+    const counter = progress.querySelector('#publication-creative');
+    progress.oncancel = event => {
+        event.preventDefault();
+        if (!progress.querySelector('#publication-decision').hidden) progress.querySelector('#stop-publication').click();
+    };
+
+    // Track completed steps, not elapsed time. Mining duration is unpredictable.
+    function showProgress(title, totalSteps, label) {
+        progress.querySelector('#publication-title').textContent = title;
+        counter.textContent = '';
+        meter.max = totalSteps;
+        stage(label, 0);
+        progress.showModal();
     }
+
+    function stage(label, step) {
+        phase.textContent = label;
+        meter.value = step;
+    }
+
     const submit = form.querySelector('#submit');
     const add = form.querySelector('#add-creative');
     const append = form.querySelector('#append-creative');
@@ -131,10 +148,14 @@ export function mountEditor(view, params = new URLSearchParams()) {
 
     function pausedCards() { return cards.filter(card => !card.published && card.stored?.data.paused); }
 
-    // A cached creative can become live while the user is editing its siblings.
-    // Only replace it if the user actually changed it.
+    // A live creative is editable immediately, but only a user edit should
+    // cause a replacement. Restoring settings must not mark siblings as edited.
     function pendingEdit(card) {
-        return !card.published && (!card.syncedLive || card.stored || card.view.dataset.edited);
+        return !card.published && (!card.syncedLive || card.view.dataset.edited);
+    }
+
+    function canPause(card) {
+        return card.live && (card.published || card.syncedLive);
     }
 
     function refresh() {
@@ -157,9 +178,12 @@ export function mountEditor(view, params = new URLSearchParams()) {
             const control = card.view.querySelector('.toggle-creative');
             const edit = card.view.querySelector('.edit-creative');
             edit.hidden = !editable || !card.published;
-            control.hidden = !editable || !(card.published && card.live || !card.published && card.stored && !card.replaces);
-            control.textContent = card.published ? 'Pause' : card.stored?.data.paused ? 'Resume' : 'Start';
-            if (!card.published && card.stored) {
+            control.hidden = !editable || !(canPause(card) || !card.published && card.stored && !card.replaces);
+            control.textContent = canPause(card) ? 'Pause' : card.stored?.data.paused ? 'Resume' : 'Start';
+            if (card.syncedLive && !card.published && !card.stored) {
+                state.hidden = false;
+                state.textContent = pendingEdit(card) ? 'Unsaved changes' : 'Active';
+            } else if (!card.published && card.stored) {
                 state.hidden = false;
                 state.dataset.state = card.stored.data.paused ? 'paused' : 'draft';
                 state.textContent = card.replaces ? 'Draft changes to live ad' : card.stored.data.paused ? 'Paused' : 'Draft';
@@ -175,7 +199,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             summary.textContent = `${count - remaining} of ${count} published · ` + summary.textContent;
         }
         if (whole && remaining === 0) summary.textContent = count + (count === 1 ? ' creative' : ' creatives');
-        else if (whole) summary.textContent = remaining + ' ready to edit · ' + total + ' sats/day in drafts';
+        else if (whole) summary.textContent = remaining + (remaining === 1 ? ' creative' : ' creatives') + ' to publish · ' + total + ' sats/day';
         submit.hidden = !editable || remaining === 0;
         save.hidden = submit.hidden;
         const running = activeCards().length;
@@ -189,30 +213,48 @@ export function mountEditor(view, params = new URLSearchParams()) {
             : campaign && count === 1 && !whole ? 'Publish creative' : 'Save and publish';
         add.hidden = mode === 'edit';
         append.hidden = !canAppend();
-        confirmation.refresh(cards.filter(pendingEdit));
+        confirmation.refresh(cards.filter(card => !card.published));
+        updateActions();
     }
 
     function setBusy(value) {
         busy = value;
         list.inert = value;
         name.disabled = value || Boolean(campaign);
-        for (const button of [add, append, submit, save, toggle]) button.disabled = value || syncing;
-        for (const control of list.querySelectorAll('.toggle-creative, .duplicate-creative, .edit-creative')) control.disabled = syncing;
+        updateActions();
+    }
+
+    function updateActions() {
+        const blocked = busy || syncing;
+        const restoring = cards.some(card => card.unlocking && pendingEdit(card));
+        submit.disabled = save.disabled = blocked || restoring;
+        add.disabled = append.disabled = blocked;
+        toggle.disabled = blocked || (restoring && !activeCards().length);
+        for (const card of cards) {
+            card.duplicate.disabled = blocked || Boolean(card.unlocking);
+            card.view.querySelector('.toggle-creative').disabled = blocked || Boolean(card.unlocking && !canPause(card));
+            card.view.querySelector('[data-field="retry-settings"]').disabled = busy;
+        }
     }
 
     async function saveOnly() {
-        if (!current() || busy || syncing) return;
+        if (!current() || save.disabled || busy || syncing) return;
         setBusy(true);
         showError(view, null);
         const group = groupIdentity();
         try {
+            const drafts = cards.filter(pendingEdit);
+            showProgress('Save campaign', drafts.length, 'Preparing encrypted draft…');
             const ads = await getClient();
-            for (const card of cards.filter(pendingEdit)) {
+            for (const [index, card] of drafts.entries()) {
                 ensureCurrent();
-                inform('Saving encrypted draft…');
+                counter.textContent = `Creative ${index + 1} of ${drafts.length}`;
+                stage('Saving encrypted draft…', index);
                 await saveDraft(ads, group, card);
+                meter.value = index + 1;
                 campaign = group;
                 name.value = group.name;
+                card.syncedLive = false;
                 delete card.view.dataset.edited;
             }
             if (current()) inform('Saved privately on your relays. Live ads are unchanged.');
@@ -220,6 +262,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             inform('');
             if (current()) showError(view, error);
         } finally {
+            progress.close();
             if (current()) { setBusy(false); refresh(); }
         }
     }
@@ -277,11 +320,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
 
     async function mountCard(props, replace = null, previous = null) {
         const card = createCreative(template, sequence++);
+        props.deferSettings = props.mode === 'edit' || props.mode === 'resume';
         try {
-            if (['edit','resume'].includes(props.mode) && props.content.interaction_confirmation &&
-                props.event.tags.some(t => t[0] === 'k' && t[1] === 'interaction')) {
-                props.confirmation = await unlock(async () => (await getClient()).getConfirmationSetup(props.event));
-            }
             await card.initialize(props, taxonomy, previous);
             ensureCurrent();
         } catch (error) {
@@ -291,7 +331,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         card.live = props.live && !['duplicate','add'].includes(props.mode) &&
             Number((props.source || props.event).tags?.find(tag => tag[0] === 'expiration')?.[1] || Infinity) > Date.now()/1000;
         card.view.querySelector('.edit-creative').onclick = () => addCard(card, true);
-        card.view.querySelector('.toggle-creative').onclick = () => card.published ? pause([card]) : publish(null,[card]);
+        card.view.querySelector('.toggle-creative').onclick = () => canPause(card) ? pause([card]) : publish(null,[card]);
         card.duplicate.addEventListener('click', () => {
             if (!current() || busy) return;
             if (!editable) return openCreative(source, 'duplicate');
@@ -317,17 +357,19 @@ export function mountEditor(view, params = new URLSearchParams()) {
             } catch (error) { if (current()) showError(view,error); }
             finally { if (current()) setBusy(false); }
         });
-        const edited = () => {
-            if (card.published) return;
-            if (card.syncedLive && !card.view.dataset.edited) {
-                confirmation.exclude(card.source.id);
-            }
+        const edited = event => {
+            // Searching in a Choices input or acknowledging a wallet notice is not an edit.
+            if (card.published || !event.target.matches('input[name]:not(.choices__input), textarea[name], select[name]')) return;
+            card.changedFields?.add(event.target.name);
             card.view.dataset.edited = 'true';
             inform('');
             refresh();
         };
         card.view.addEventListener('input', edited);
         card.view.addEventListener('change', edited);
+        card.view.addEventListener('nostrads:delegate-selection', () => {
+            if (current() && cards.includes(card)) confirmation.refresh();
+        });
         if (replace) {
             cards[cards.indexOf(replace)] = card;
             replace.view.replaceWith(card.view);
@@ -337,6 +379,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             cards.push(card);
             list.append(card.view);
         }
+        if (props.deferSettings) restoreSettings(card);
         return card;
     }
 
@@ -347,7 +390,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             let props = {mode:'new',event:{},content:{}};
             if (original?.published) {
                 props = bidContext(original.publishedEvent,replace ? 'edit' : 'duplicate',replace && original.live);
-                Object.assign(props, await unlock(async () => paymentSettings(await getClient(), original.publishedEvent)));
+                if (!replace) Object.assign(props, await unlock(async () => paymentSettings(await getClient(), original.publishedEvent)));
             } else if (original) {
                 props = {mode:'duplicate', event:{}, content:{}, draft:original.snapshot()};
             }
@@ -366,7 +409,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
 
     async function publish(event, selectedCards) {
         event?.preventDefault();
-        if (!editable || !current() || busy || syncing || submit.hidden) return;
+        if (!editable || !current() || busy || syncing || submit.disabled || submit.hidden) return;
         const ready = cards.filter(card => pendingEdit(card) && !card.stored?.data.paused);
         const drafts = selectedCards || (ready.length ? ready : pausedCards());
         if (!drafts.length) return;
@@ -384,7 +427,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
         setBusy(true);
         let selected;
         try {
-            stage('Checking wallet and campaign settings…');
+            const steps = 5;
+            showProgress('Publish campaign', 1 + steps * drafts.length, 'Checking wallet and campaign settings…');
             const ads = await getClient();
             for (const card of drafts) {
                 selected = card;
@@ -393,19 +437,20 @@ export function mountEditor(view, params = new URLSearchParams()) {
             }
             const group = groupIdentity();
             let allowPartial = false;
-            for (const card of drafts) {
+            for (const [index, card] of drafts.entries()) {
                 ensureCurrent();
                 selected = card;
-                submit.textContent = 'Publishing ' + (cards.indexOf(card) + 1) + ' of ' + cards.length + '…';
-                stage('Preparing creative and uploading media…');
-                const data = await card.prepare(ads);
+                const base = 1 + index * steps;
+                counter.textContent = `Creative ${index + 1} of ${drafts.length}`;
+                stage('Preparing creative…', base);
+                const data = await card.prepare(ads, label => stage(label, base));
                 ensureCurrent();
-                stage('Saving encrypted draft…');
+                stage('Saving encrypted draft…', base + 1);
                 await saveDraft(ads,group,card,data.mimeType.startsWith('image/') ? data.payload : null);
                 ensureCurrent();
                 campaign = group;
                 name.value = group.name;
-                stage('Preparing proof of work…');
+                stage('Calculating proof of work…', base + 2);
                 const prior = card.replaces || card.stored.data.paused;
                 if (prior) {
                     const delay = (prior.created_at + 1) * 1000 - Date.now();
@@ -413,12 +458,13 @@ export function mountEditor(view, params = new URLSearchParams()) {
                     if (delay > 0) await new Promise(resolve => setTimeout(resolve,delay));
                     ensureCurrent();
                 }
-                delivery = trackRelays(progress, cards.indexOf(card) + 1, card !== drafts.at(-1), allowPartial);
+                delivery = trackRelays(progress, allowPartial, (label, fraction) => stage(label, base + 4 + fraction));
                 const signed = await ads.publish(
                     {...data,adId:card.stored.data.adId,campaignId:group.id,campaignName:group.name},
                     (attempts, done) => {
-                        if (current()) stage(done ? 'Signing and publishing…' :
-                            'Proof of work · ' + attempts.toLocaleString() + ' attempts');
+                        if (!current()) return;
+                        if (done) stage('Signing creative…', base + 3);
+                        else stage('Proof of work · ' + attempts.toLocaleString() + ' attempts', base + 2);
                     },
                     delivery.report
                 );
@@ -428,6 +474,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 const record = card.stored;
                 card.savedFile = null;
                 card.live = true;
+                card.syncedLive = false;
                 confirmation.publish(card.markPublished(signed), previous?.id);
                 invalidateCampaigns();
                 await saveAd(signed);
@@ -440,9 +487,16 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 if (record?.data.paused) await deleteAd(record.data.paused.id);
                 await retireDraft(ads, record);
                 card.stored = null;
-                if (await delivery.wait()) allowPartial = true;
+                const decision = await delivery.wait();
                 delivery.close();
                 delivery = null;
+                ensureCurrent();
+                if (decision === 'stop') {
+                    inform(index + 1 < drafts.length ? 'Publication stopped. Remaining creatives were not published.'
+                        : 'This creative is live on the relays that confirmed.');
+                    return;
+                }
+                if (decision === 'continue') allowPartial = true;
             }
             if (!current()) return;
             if (drafts.some(card => card.confirmation.enabled)) {
@@ -463,7 +517,8 @@ export function mountEditor(view, params = new URLSearchParams()) {
         } finally {
             delivery?.close();
             delivery = null;
-            if (current()) { stage(null); setBusy(false); refresh(); }
+            progress.close();
+            if (current()) { setBusy(false); refresh(); }
         }
     }
 
@@ -493,21 +548,51 @@ export function mountEditor(view, params = new URLSearchParams()) {
     }
 
     setupActions();
-    async function unlockLocal(card) {
+    function restoreSettings(card) {
         const note = card.view.querySelector('[data-field="duplicate-note"]');
-        note.textContent = 'Checking the original wallet and budget…';
-        const {settings} = await paymentSettings(await getClient(), card.source);
-        if (!current() || !cards.includes(card) || card.published || card.stored) return;
-        const wallet = card.field('nwc');
-        const daily = card.field('dailyBudget');
-        if (settings && !wallet.value && !daily.value) {
-            wallet.value = settings.nwc;
-            daily.value = String(settings.dailyMsats / 1000);
-            wallet.dispatchEvent(new Event('input'));
-            refresh();
-        }
-        note.hidden = Boolean(wallet.value && daily.value);
-        note.textContent = 'Enter the wallet and daily budget for this creative.';
+        const retrySettings = card.view.querySelector('[data-field="retry-settings"]');
+        note.hidden = false;
+        note.textContent = 'Restoring the wallet and daily budget…';
+        retrySettings.hidden = true;
+        retrySettings.onclick = () => {
+            if (!current() || busy || card.unlocking || card.published) return;
+            restoreSettings(card);
+            updateActions();
+        };
+        // A retry also respects fields entered after the original request failed.
+        card.changedFields ??= new Set();
+        card.unlocking = unlock(async () => paymentSettings(await getClient(), card.source)).then(({settings}) => {
+            if (!current() || !cards.includes(card) || card.published) return;
+            const wallet = card.field('nwc');
+            const daily = card.field('dailyBudget');
+            if (settings) {
+                if (!card.changedFields.has('dailyBudget')) {
+                    daily.value = String(settings.dailyMsats / 1000);
+                    daily.dispatchEvent(new Event('input'));
+                }
+                if (!card.changedFields.has('nwc') && !card.changedFields.has('delegate')) {
+                    wallet.value = settings.nwc;
+                    wallet.dispatchEvent(new Event('input'));
+                }
+            }
+            card.confirmation.restore(settings);
+            const missing = !settings || (card.confirmation.enabled && card.confirmation.info().failed);
+            retrySettings.hidden = !missing;
+            note.hidden = !missing && Boolean(wallet.value && daily.value);
+            note.textContent = missing ? 'Could not unlock all private settings. Retry or enter the missing details.'
+                : 'Enter the wallet and daily budget for this creative.';
+            if (!missing) card.changedFields = null;
+        }).catch(error => {
+            if (current()) {
+                card.confirmation.restore(null);
+                retrySettings.hidden = false;
+                note.textContent = 'Could not unlock private settings.';
+                showError(view, error);
+            }
+        }).finally(() => {
+            card.unlocking = null;
+            if (current()) refresh();
+        });
     }
 
     function checking() {
@@ -515,7 +600,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         retry.hidden = true;
         delete form.dataset.conflict;
         syncStatus.hidden = false;
-        syncStatus.textContent = 'Checking for withdrawals and private drafts…';
+        syncStatus.textContent = 'Checking for newer versions. You can edit while we check.';
         setBusy(busy);
     }
 
@@ -551,19 +636,13 @@ export function mountEditor(view, params = new URLSearchParams()) {
         for (const card of cards) {
             const item = items.get(card.source.id);
             card.live = item.live && (!item.expiry || item.expiry > Date.now()/1000);
-            if (item.status === 'published' && card.replaces) {
-                card.syncedLive = true;
-                if (!pendingEdit(card)) confirmation.restore([card.source], false);
-                const state = card.view.querySelector('.creative-state');
-                state.hidden = false;
-                state.textContent = 'Editing live ad';
-            }
+            card.syncedLive = item.status === 'published' && Boolean(card.replaces);
         }
         syncing = false;
         syncStatus.hidden = true;
         // These are verified public revisions with no draft attached. Saving
         // uses a new record ID, never overwriting an unreadable draft.
-        if (result.privateFailed) inform('Some private drafts could not be opened. Review the public creatives before publishing.');
+        if (result.privateFailed) inform('Some private drafts could not be opened. You can still edit the published creatives.');
         setBusy(busy);
         refresh();
     }
@@ -585,18 +664,14 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const focus = params.get('focus');
         const focused = item => focus && (item.event?.id === focus || item.stored?.key === focus);
         const ordered = group.creatives.slice().sort((a,b) => Number(focused(b)) - Number(focused(a)));
-        const active = [];
         const start = [];
         for (const item of ordered) {
             const props = item.stored && (!item.live || item.edited)
-                ? await restoreDraft(await getClient(),item) : bidContext(item.event,item.live && item.status !== 'upgrade' ? 'see' : 'edit',item.live);
-            if (props.mode === 'edit') props.paymentError = true;
+                ? await restoreDraft(await getClient(),item) : bidContext(item.event,'edit',item.live);
             if (item.edited) Object.assign(props,{replaces:item.event,live:true,source:item.event});
             if (item.stored) props.stored = item.stored;
             const card = await mountCard(props);
-            if (props.mode === 'edit') unlock(() => unlockLocal(card)).catch(error => {
-                if (current()) showError(view, error);
-            });
+            card.syncedLive = props.mode === 'edit' && item.status === 'published';
             card.savedFile = props.draft?.file;
             card.view.open = cards.length === 1;
             if (item.status === 'upgrade') {
@@ -605,13 +680,13 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 state.hidden = false;
                 card.view.dataset.edited = 'true';
             }
-            if (props.mode === 'see') active.push(item.event);
             if (!card.published && !item.edited && request?.revisions.has(item.stored?.event.id)) start.push(card);
         }
-        confirmation.restore(active,failed);
+        confirmation.restore([],failed);
         if (snapshot) reconcile(snapshot, pending);
         if (ordered.some(item => item.status === 'upgrade')) inform('These creatives need a new signature and proof of work. Review the settings, save and publish, then replace any old website code.');
-        if (failed || privateFailed) inform('Some campaign data could not be refreshed. Check your relays and signer.');
+        if (failed) inform('Some campaign data could not be refreshed. Check your relays and signer.');
+        else if (privateFailed) inform('Some private drafts could not be opened. You can still edit the published creatives.');
         if (request && (failed || privateFailed || start.length !== request.revisions.size)) {
             inform('The saved selection changed or could not be verified. Review the campaign before publishing.');
             return [];
@@ -625,7 +700,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         let start;
         if (whole) start = await openGroup();
         else {
-            if (['duplicate','edit'].includes(mode)) Object.assign(context,await paymentSettings(await getClient(),source));
+            if (mode === 'duplicate') Object.assign(context,await paymentSettings(await getClient(),source));
             if (context.campaign) confirmation.loading();
             await mountCard(context);
         }
@@ -636,7 +711,15 @@ export function mountEditor(view, params = new URLSearchParams()) {
         form.hidden = false;
         if (context.campaign) await restoreCampaign();
         if (params.get('focus') === 'tracking') confirmation.show();
-        if (start?.length) await publish(null,start);
+        if (start?.length) {
+            // The editor stays usable while a paused creative unlocks. Only
+            // resume the exact drafts selected in the dashboard, untouched.
+            const revisions = start.map(card => card.stored.event.id);
+            await Promise.all(cards.filter(pendingEdit).map(card => card.unlocking));
+            if (!current() || busy || cards.some(card => card.view.dataset.edited)) return;
+            if (start.some((card, i) => !cards.includes(card) || card.stored?.event.id !== revisions[i])) return;
+            await publish(null,start);
+        }
     }).catch(error => {
         if (current()) {
             const message = error.message || 'Could not open this campaign. Refresh the page and try again.';
@@ -646,6 +729,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
     });
     return () => {
         active = false;
+        progress.close();
         delivery?.close();
         client?.close();
         confirmation.dispose();

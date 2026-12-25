@@ -54,18 +54,21 @@
     </section>
     <p id="campaign-action-status" role="status" hidden></p>
     <div id="error" role="alert"></div>
+    <dialog id="publication-progress" aria-labelledby="publication-title" aria-describedby="publication-label">
+        <h2 id="publication-title">Publish campaign</h2>
+        <div id="publication-creative"></div>
+        <progress aria-labelledby="publication-label"></progress>
+        <div id="publication-label" role="status"></div>
+        <div id="relay-warning" role="alert" hidden></div>
+        <div id="publication-decision" hidden>
+            <button type="button" class="secondary" id="stop-publication" aria-describedby="relay-warning">No</button>
+            <button type="button" id="continue-publication" aria-describedby="relay-warning">Yes</button>
+        </div>
+    </dialog>
     <div class="editor-actions">
         <div class="publication-status">
             <div id="campaign-sync" role="status" hidden></div>
             <div id="publish-summary" role="status"></div>
-            <div id="publication-progress" hidden>
-                <div role="status" aria-atomic="true">
-                    <span id="publication-label"></span>
-                    <progress aria-labelledby="publication-label"></progress>
-                    <span id="relay-warning" hidden></span>
-                </div>
-                <button type="button" id="continue-publication" aria-describedby="relay-warning" hidden>Continue anyway</button>
-            </div>
         </div>
         <div class="editor-action-buttons">
             <button type="button" class="secondary" id="retry-sync" hidden>Retry</button>
@@ -226,6 +229,7 @@
                     <h2>Budget &amp; payments</h2>
                     <div>
                         <p class="muted" data-field="duplicate-note" hidden></p>
+                        <button type="button" class="text-button" data-field="retry-settings" hidden>Retry with signer</button>
                         <label for="dailyBudget"
                             ><span>Daily budget for this creative (sats)</span
                             ><small>Each creative spends independently. The daily limits add up across the campaign.</small></label
