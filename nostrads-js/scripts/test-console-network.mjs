@@ -67,7 +67,30 @@ let discoveryQueries = 0;
 let additionalDelegates = [];
 try {
     const context = await runtime.browser.newContext();
+    const silentWrites = [];
+    let offline = true;
+    let retriedWrites = 0;
+    let silentReads = false;
     await context.routeWebSocket(/.*/, socket => {
+        if (socket.url().startsWith('wss://offline.example')) {
+            if (offline) socket.close();
+            else socket.onMessage(raw => {
+                const [type, event] = JSON.parse(String(raw));
+                if (type === 'EVENT') {
+                    retriedWrites++;
+                    socket.send(JSON.stringify(['OK',event.id,true,'']));
+                }
+            });
+            return;
+        }
+        if (socket.url().startsWith('wss://silent.example')) {
+            socket.onMessage(raw => {
+                const [type, value] = JSON.parse(String(raw));
+                if (type === 'EVENT') silentWrites.push(value.kind);
+                if (type === 'REQ' && !silentReads) socket.send(JSON.stringify(['EOSE',value]));
+            });
+            return;
+        }
         const subscriptions = new Map(), pending = new Map();
         const flush = () => {
             for (const [requestId, event] of pending) for (const [id, filter] of subscriptions) {
@@ -509,6 +532,7 @@ try {
         await description.fill('Edited while offline', {timeout:3000});
         assert(await page.locator('#submit').isDisabled());
         assert(await page.locator('#save-campaign').isDisabled());
+        assert(await page.locator('#campaign-sync').isVisible());
         assert(await page.locator('#toggle-campaign').isDisabled());
     } finally {
         bidGate = null;
@@ -951,7 +975,7 @@ try {
         const raw = JSON.stringify(event);
         for (const value of ['Three images','Image two',connection,'draft1.png',files[0].slice(0,72)]) assert(!raw.includes(value));
     }
-    const cleanLogin = async () => {
+    const cleanLogin = async (wait = true) => {
         await page.evaluate(()=>localStorage.clear());
         await page.goto(runtime.base+'/src/console/?clean='+Date.now()+'#campaigns');
         await page.waitForFunction(()=>!document.querySelector('#login').disabled);
@@ -959,7 +983,7 @@ try {
             const {login}=await import('/src/console/components/session.js');
             await login('nsec',key,'',[],()=>{});
         }, hex(key(1)));
-        await waitForCampaigns();
+        if (wait) await waitForCampaigns();
     };
     const groupRow = page.locator('.campaign-line').filter({has:page.locator('.campaign-toggle .campaign-name',{hasText:'Three images'})});
     await cleanLogin();
@@ -1106,8 +1130,17 @@ try {
     assert(old.every(event=>verifyEvent(event) && event.pubkey === images[0].pubkey));
     campaigns.push(...old);
     config.testmode = false;
-    await cleanLogin();
+    const defaults = config.default_relays;
+    config.default_relays = ['wss://silent.example', 'wss://healthy.example'];
+    // An unrelated unreadable draft must not keep the public editor locked.
+    const unreadable = 'nostrads:live:draft:' + 'f'.repeat(64);
+    privateEvents.set(unreadable, signEvent({
+        kind:30078, created_at:now, tags:[['d',unreadable],['t','nostrads:live:draft']], content:'unreadable'
+    }, key(1)));
+    silentReads = true;
+    await cleanLogin(false);
     const legacy = page.locator('.campaign-line').filter({has:page.locator('.campaign-name',{hasText:'Legacy collection'})});
+    await legacy.waitFor();
     assert.match(await legacy.textContent(),/Republish/);
     await legacy.locator('.campaign-toggle').click();
     const previousRows = page.locator('.campaign-group').filter({has:legacy}).locator('.campaign-variants .campaign-line');
@@ -1130,8 +1163,15 @@ try {
         assert.equal(await field(card,'nwc').inputValue(),customWallet);
         assert(await field(card,'clickConfirmation').isChecked());
     }
-    await page.locator('#submit:enabled').click();
-    await page.locator('#submit').waitFor({state:'hidden'});
+    await page.locator('#submit:enabled').waitFor({timeout:10000});
+    assert(await page.locator('#campaign-sync').isHidden());
+    assert.match(await page.locator('#campaign-action-status').textContent(), /private drafts could not be opened/);
+    privateEvents.delete(unreadable);
+    silentReads = false;
+    await page.locator('#submit').click();
+    await page.locator('#submit').waitFor({state:'hidden',timeout:12000});
+    assert(silentWrites.includes(30078) && silentWrites.includes(30100) && silentWrites.includes(5));
+    config.default_relays = defaults;
     const republished = campaigns.slice(-3);
     assert.deepEqual(republished.map(creativeId).sort(),old.map(creativeId).sort());
     assert(republished.every(event=>verifyEvent(event) && tag(event,'k')==='interaction' && tag(event,'nonce')));
@@ -1167,5 +1207,24 @@ try {
     assert.equal(await page.locator('#confirmation-secret').inputValue(),rotated);
     assert.deepEqual(errors,[]);
     console.log('Legacy recovery, three signed replacements, stable tracking and rotation survived clean login.');
+    // A disconnected socket queues the event before the relay ACK timer starts.
+    // Retry on the same client to verify that the timed-out queue is discarded.
+    const saveOffline = () => page.evaluate(async () => {
+        const {default:api} = await import('/src/console/nostr-ads.js');
+        const client = window.offlineClient ??= api.newAdvertiserClient(['wss://offline.example'],api.generatePrivateKey(),[]);
+        const key = 'nostrads:live:draft:' + 'b'.repeat(64);
+        const guard = new Promise((_, reject) => setTimeout(() => reject(new Error('Unbounded write')), 15000));
+        try {
+            const saved = await Promise.race([client.savePrivate(key, '{}'),guard]);
+            return saved.kind;
+        } catch (error) { return error.message; }
+    });
+    assert.match(await saveOffline(), /No relay confirmed/);
+    offline = false;
+    assert.equal(await saveOffline(),30078);
+    assert.equal(retriedWrites,1);
+    await page.evaluate(() => window.offlineClient.close());
+    assert.deepEqual(errors,[]);
+    console.log('Offline relay timeout and retry passed.');
     await context.close();
 } finally {await runtime.close();}

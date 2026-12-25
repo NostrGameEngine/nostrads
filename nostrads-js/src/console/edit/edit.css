@@ -271,6 +271,9 @@
 #publication-progress progress { display: block; width: 100%; max-width: 25rem; height: 7px; accent-color: var(--accent); }
 .conversion-window:not([hidden]) { display: grid; gap: 6px; }
 .conversion-window input { max-width: 8rem; }
+#campaign-sync { font-size: 13px; line-height: 1.45; color: var(--paper); }
+#campaign-sync:not([hidden]) + #publish-summary { display: none; }
+#adForm[data-conflict] button:disabled { cursor: not-allowed; }
 #publish-summary { color: var(--paper); font-size: 13px; }
 #append-creative { white-space: nowrap; }
 #submit { white-space: nowrap; }

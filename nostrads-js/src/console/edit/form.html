@@ -56,6 +56,7 @@
     <div id="error" role="alert"></div>
     <div class="editor-actions">
         <div class="publication-status">
+            <div id="campaign-sync" role="status" hidden></div>
             <div id="publish-summary" role="status"></div>
             <label id="publication-progress" hidden>
                 <span role="status"></span>
@@ -63,6 +64,7 @@
             </label>
         </div>
         <div class="editor-action-buttons">
+            <button type="button" class="secondary" id="retry-sync" hidden>Retry</button>
             <button type="button" class="secondary" id="append-creative" hidden>＋ Add creative</button>
             <button type="button" class="secondary" id="save-campaign" hidden>Save</button>
             <button type="submit" id="submit" hidden>Save and publish</button>

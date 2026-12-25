@@ -40,6 +40,7 @@ import java.util.Map;
 import java.util.logging.Logger;
 import org.ngengine.nostr4j.NostrPool;
 import org.ngengine.nostr4j.event.NostrEvent;
+import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostr4j.nip09.Nip09EventDeletion;
@@ -273,27 +274,29 @@ public class AdvertiserClient {
         return builder.build(signer);
     }
 
+    /** Wait for all relays by default. Interactive clients can use the pool's first-success policy. */
+    protected AsyncTask<List<AsyncTask<NostrMessageAck>>> publishEvent(SignedNostrEvent event) {
+        return pool.publish(event).compose(AsyncTask::allSettled);
+    }
+
     /**
      * Publish a bid to the network.
      * @param ev the bid event to publish
-     * @return a task that will complete when the bid is published.
+     * @return the individual relay results for this publication.
      */
     public AsyncTask<List<AsyncTask<NostrMessageAck>>> publishBid(AdBidEvent ev) {
-        return pool.publish(ev).compose(AsyncTask::allSettled);
+        return publishEvent(ev);
     }
 
     /**
      * Cancel a bid by creating a deletion event.
      * @param ev the bid event to cancel
      * @param reason the reason for the cancellation
-     * @return a task that will complete when the deletion event is published.
+     * @return the individual relay results for this publication.
      */
     public AsyncTask<List<AsyncTask<NostrMessageAck>>> cancelBid(AdBidEvent ev, String reason) {
         UnsignedNostrEvent cancel = Nip09EventDeletion.createDeletionEvent(reason, ev);
-        return this.signer.sign(cancel)
-            .compose(signed -> {
-                return pool.publish(signed).compose(AsyncTask::allSettled);
-            });
+        return signer.sign(cancel).compose(this::publishEvent);
     }
 
     public AsyncTask<List<AsyncTask<NostrMessageAck>>> cancelBid(String eventId, String reason) {
@@ -301,10 +304,7 @@ public class AdvertiserClient {
             reason,
             new NostrEvent.Coordinates("e", String.valueOf(AdBidEvent.KIND), eventId)
         );
-        return this.signer.sign(cancel)
-            .compose(signed -> {
-                return pool.publish(signed).compose(AsyncTask::allSettled);
-            });
+        return signer.sign(cancel).compose(this::publishEvent);
     }
 
     public AsyncTask<List<AdBidEvent>> listBids() {

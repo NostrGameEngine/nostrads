@@ -39,10 +39,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.ngengine.blossom4j.BlossomPool;
 import org.ngengine.nostr4j.NostrFilter;
+import org.ngengine.nostr4j.NostrRelay;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
@@ -71,11 +73,13 @@ import org.ngengine.platform.teavm.TeaVMJsConverter;
 import org.teavm.jso.JSExport;
 import org.teavm.jso.JSFunctor;
 import org.teavm.jso.JSObject;
+import org.teavm.jso.browser.Window;
 import org.teavm.jso.typedarrays.Int8Array;
 
 public class AdvertiserClientWrapper extends NostrAds {
 
     private static final Logger logger = Logger.getLogger(AdvertiserClientWrapper.class.getName());
+    private static final int WRITE_TIMEOUT_SECONDS = 10;
     private AdvertiserClient advClient;
     private BlossomPool blossomPool;
     private final String[] relays;
@@ -93,8 +97,21 @@ public class AdvertiserClientWrapper extends NostrAds {
     }
 
     protected void init() {
-        if (!super.init(relays, auth)) return;
-        this.advClient = new AdvertiserClient(pool, signer, taxonomy);
+        if (!super.init(relays, auth)) {
+            if (pool.getRelays().isEmpty()) {
+                for (String relay : relays) pool.addRelay(new NostrRelay(relay));
+                configureRelays();
+            }
+            return;
+        }
+        configureRelays();
+        this.advClient =
+            new AdvertiserClient(pool, signer, taxonomy) {
+                @Override
+                protected AsyncTask<List<AsyncTask<NostrMessageAck>>> publishEvent(SignedNostrEvent event) {
+                    return publishToRelays(event);
+                }
+            };
         this.blossomPool = AdNetwork.openBlossomPool(signer, Arrays.asList(blossomEndpoints));
     }
 
@@ -325,8 +342,48 @@ public class AdvertiserClientWrapper extends NostrAds {
         });
     }
 
+    private void configureRelays() {
+        pool.getRelays().forEach(relay -> relay.setAckTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    }
+
+    /**
+     * The per-relay ACK clock starts only once the socket sends the event. Also
+     * bound the connection wait, starting after signing and proof of work.
+     */
+    private AsyncTask<List<AsyncTask<NostrMessageAck>>> publishToRelays(SignedNostrEvent event) {
+        return NGEPlatform
+            .get()
+            .wrapPromise((resolve, reject) -> {
+                AsyncTask<List<AsyncTask<NostrMessageAck>>> publication = pool.publish(event);
+                int timer = Window.setTimeout(
+                    () -> {
+                        if (publication.isDone()) return;
+                        // Discard unsent writes so a later reconnect cannot replay a
+                        // timed-out publication. Reconnect on the next explicit attempt.
+                        AdNetwork.closeRelayPool(pool);
+                        reject.accept(
+                            new IllegalStateException("No relay confirmed the change. Check your connection and retry.")
+                        );
+                    },
+                    WRITE_TIMEOUT_SECONDS * 1000
+                );
+                publication
+                    .then(results -> {
+                        Window.clearTimeout(timer);
+                        resolve.accept(results);
+                        return null;
+                    })
+                    .catchException(error -> {
+                        Window.clearTimeout(timer);
+                        reject.accept(error);
+                    });
+            });
+    }
+
     private static void requireAccepted(List<AsyncTask<NostrMessageAck>> results) {
         for (AsyncTask<NostrMessageAck> task : results) {
+            // A successful pool publication can still contain pending tasks.
+            if (!task.isDone() || task.isFailed()) continue;
             try {
                 if (task.await().getStatus() == NostrMessageAck.Status.SUCCESS) return;
             } catch (Exception ignored) {
@@ -470,7 +527,7 @@ public class AdvertiserClientWrapper extends NostrAds {
                     signed.getCreatedAt().getEpochSecond() != created
                 ) throw new IllegalStateException("Invalid signed draft");
                 try {
-                    requireAccepted(pool.publish(signed).compose(AsyncTask::allSettled).await());
+                    requireAccepted(publishToRelays(signed).await());
                 } catch (Exception error) {
                     callback.accept(null, "No relay confirmed the private save. Check your relay settings and retry.");
                     return;
