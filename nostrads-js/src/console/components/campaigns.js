@@ -26,7 +26,8 @@ function creative(event, live) {
         event,
         content,
         live,
-        status: expiry && expiry * 1000 <= Date.now() ? 'expired' : live ? 'published' : 'local',
+        status: tag(event,'k') === 'click'
+            ? 'upgrade' : expiry && expiry * 1000 <= Date.now() ? 'expired' : live ? 'published' : 'local',
         expiry,
         format: tag(event, 'm')?.startsWith('image/') ? 'image' : 'text',
         size: tag(event, 's') || '—',
@@ -52,7 +53,11 @@ export function groupCampaigns(author, saved, live) {
     const items = [...byId.values()].sort(
         (a, b) => b.event.created_at - a.event.created_at || a.event.id.localeCompare(b.event.id)
     );
+    const coordinates = new Set();
     for (const item of items) {
+        const d = tag(item.event,'d');
+        if (d && coordinates.has(d)) continue;
+        if (d) coordinates.add(d);
         const { id, name } = item.campaign;
         if (!groups.has(id)) groups.set(id, { id, name, creatives: [] });
         groups.get(id).creatives.push(item);
@@ -61,6 +66,7 @@ export function groupCampaigns(author, saved, live) {
 }
 
 export function campaignStatus(items) {
+    if (items.some(item => item.status === 'upgrade')) return 'upgrade';
     if (items.some((item) => item.status === 'published')) return 'published';
     if (items.some(item => item.status === 'paused')) return 'paused';
     if (items.some(item => item.status === 'draft')) return 'draft';

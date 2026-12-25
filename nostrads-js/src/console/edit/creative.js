@@ -1,9 +1,9 @@
 import {safeLinkUrl, safeImageUrl} from '../ad-render.js';
 import {checkDelivery, setupPreview} from './preview.js';
 import { defaultDelegate, getConfig, getImageOrigins } from '../components/options.js';
-import { setupDelegates } from '../components/delegates.js?v=8';
+import { setupDelegates } from '../components/delegates.js?v=9';
 import { setupEndDate, setupWalletBudget } from '../components/wallet-budget.js?v=5';
-import { setupClickConfirmation } from '../components/click-confirmation.js?v=8';
+import { setupClickConfirmation } from '../components/click-confirmation.js?v=9';
 
 // The field name stays the same on every bid. IDs, labels and descriptions are local to each card.
 function bindFields(view, index) {
@@ -63,7 +63,7 @@ function applyDraft(view, {values, file}) {
 
 async function getData(view, client) {
     const {values, file} = snapshot(view);
-    const data = {...values, actionType: 'click', maxPayouts: 3, payoutResetInterval: 3600};
+    const data = {...values, actionType: 'interaction', maxPayouts: 3, payoutResetInterval: 3600};
     for (const input of getInputs(view)) {
         if (input.disabled) continue;
         const key = input.name;
@@ -234,6 +234,11 @@ export function createCreative(template, index) {
             if (!lifecycle.active) return;
             if (previous) field('delegate').value = previous.field('delegate').value;
             if (context.draft) applyDraft(view, context.draft);
+            if (context.mode === 'duplicate' && context.event.tags) {
+                for (const el of getInputs(view)) {
+                    if (el.name === 'delegate') el.value = context.event.tags.find(t => t[0] === 'D')?.[1] || el.value;
+                }
+            }
             if (context.settings) {
                 field('dailyBudget').value = String(context.settings.dailyMsats / 1000);
                 field('nwc').value = context.settings.nwc;
@@ -256,7 +261,7 @@ export function createCreative(template, index) {
             setupEndDate(view);
             delegates = await setupDelegates(view, lifecycle);
             if (!lifecycle.active) return;
-            confirmation = setupClickConfirmation(view, lifecycle, delegates, editable ? null : context.event, context.marker);
+            confirmation = setupClickConfirmation(view, lifecycle, delegates, context);
             wallet = await setupWalletBudget(view, lifecycle);
             if (!lifecycle.active) return;
             choices.push(setupChoices(field('category'), 'categories', lifecycle));
@@ -271,7 +276,7 @@ export function createCreative(template, index) {
         },
         async validate() {
             if (!safeLinkUrl(field('link').value)) throw new Error('Use an HTTPS landing page.');
-            if (confirmation.enabled) await delegates.ready();
+            await delegates.ready();
             confirmation.validate();
             await wallet.beforePublish();
         },
@@ -279,6 +284,12 @@ export function createCreative(template, index) {
             const data = await getData(view, client);
             wallet.validatePublishData(data);
             confirmation.prepare(data);
+            const bits = delegates.getSelectedProfile()?.['nostrads:bid_difficulty'] ?? 16;
+            if (!Number.isInteger(bits) || bits < 1 || bits > 22) {
+                throw new Error('Unsupported proof of work. Choose a different delegate.');
+            }
+            data.bidDifficulty = bits;
+            data.conversionDays = confirmation.enabled ? Number(field('conversionDays').value) : 7;
             return data;
         },
         markPublished(event) {

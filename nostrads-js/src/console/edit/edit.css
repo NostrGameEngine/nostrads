@@ -266,6 +266,11 @@
 .refresh-delegate { align-self: flex-start; font-size: 12px; color: var(--accent); padding-inline: 0; }
 [data-field="click-confirmation-status"][data-state="loading"] { color: var(--muted); }
 .creative input, .creative textarea, .creative select { scroll-margin-block: 110px; }
+.publication-status { min-width: 0; flex: 1; }
+#publication-progress:not([hidden]) { display: grid; gap: 6px; font-size: 13px; }
+#publication-progress progress { display: block; width: 100%; max-width: 25rem; height: 7px; accent-color: var(--accent); }
+.conversion-window:not([hidden]) { display: grid; gap: 6px; }
+.conversion-window input { max-width: 8rem; }
 #publish-summary { color: var(--paper); font-size: 13px; }
 #append-creative { white-space: nowrap; }
 #submit { white-space: nowrap; }

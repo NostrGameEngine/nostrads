@@ -16,7 +16,7 @@ try {
             payload,
             link: 'https://example.com/offer',
             description: '<script>window.__nostradsXss=true</script>',
-            actionType: 'click',
+            actionType: 'interaction',
             callToAction: 'Open'
         },
         () => successes++,
@@ -49,7 +49,7 @@ try {
             payload: 'unsafe',
             link: 'javascript:alert(1)',
             description: '',
-            actionType: 'click',
+            actionType: 'interaction',
             callToAction: ''
         },
         () => { throw new Error('unsafe ad was confirmed'); },
@@ -68,7 +68,7 @@ try {
             payload: '/browser-tests/test-image.svg',
             link: 'https://example.com/image-offer',
             description: 'Loaded image',
-            actionType: 'click',
+            actionType: 'interaction',
             callToAction: 'Open image'
         },
         () => {
@@ -93,7 +93,7 @@ try {
     const clickElement = document.createElement('div');
     document.body.appendChild(clickElement);
     const clickDisposers = Renderer.render(clickElement, {
-        mimeType:'text/plain', payload:'Click test', link:'https://example.com', actionType:'click'
+        mimeType:'text/plain', payload:'Click test', link:'https://example.com', actionType:'interaction'
     }, () => clickSuccesses++, error => { throw new Error(error); });
     clickElement.click();
     clickElement.dispatchEvent(new MouseEvent('click', {bubbles:true}));
@@ -106,7 +106,7 @@ try {
     // A retired slot must not confirm an image that finishes loading later.
     let retiredSuccesses = 0;
     const retired = Renderer.render(document.createElement('div'), {
-        mimeType:'image/png', payload:'/browser-tests/test-image.svg', link:'https://example.com', actionType:'click'
+        mimeType:'image/png', payload:'/browser-tests/test-image.svg', link:'https://example.com', actionType:'interaction'
     }, () => retiredSuccesses++, () => {});
     retired.forEach(dispose => dispose());
     await new Promise(resolve => setTimeout(resolve, 30));

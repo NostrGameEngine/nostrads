@@ -69,6 +69,7 @@ export async function runPublicationTests() {
             dailyBudget: 10000,
             maxRoutingFeeMsats: 10000,
             bid: 1000,
+            bidDifficulty: 8,
             holdTime: 60,
             expire_at: Date.now() + 300000,
             maxPayouts: 3,
@@ -79,7 +80,8 @@ export async function runPublicationTests() {
         for (const accepted of [true, false, true]) {
             let settled = false;
             const received = new Promise(resolve => { eventReceived = resolve; });
-            const publication = client.publish(bid).then(
+            let worked = false;
+            const publication = client.publish(bid, (count, done) => { worked = done && count > 0; }).then(
                 event => { settled = true; return {event}; },
                 error => { settled = true; return {error}; }
             );
@@ -90,6 +92,8 @@ export async function runPublicationTests() {
             const result = await withTimeout(publication, accepted ? 'accepted publication' : 'rejected publication');
             if (accepted) {
                 assert(result.event?.id && !result.error, 'successful publication was not returned');
+                assert(worked && result.event.id.startsWith('00') && result.event.tags.some(t => t[0] === 'nonce' && t[2] === '8'),
+                    'signed event is missing the requested proof of work');
                 assert(JSON.parse(result.event.content).max_routing_fee_msats === 10000, 'routing fee was not published');
             } else {
                 assert(

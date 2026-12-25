@@ -95,7 +95,7 @@ export function openPreview(item, origins) {
             if (!payload) return fail('Add text or an image to preview this draft.');
             cleanup.push(...Renderer.render(display, {
                 mimeType:values.mimeType, payload, description:values.description, callToAction:values.callToAction,
-                link:safeLinkUrl(values.link) || 'https://example.com', actionType:'click'
+                link:safeLinkUrl(values.link) || 'https://example.com', actionType:'interaction'
             }, () => {}, fail, options));
         } else {
             cleanup.push(...Renderer.renderEvent(display, item.event, () => {}, fail, options));
@@ -197,7 +197,7 @@ export function setupPreview(view, lifecycle, origins, signed) {
             local ? 'Draft · ' + file.name : url ? 'Blossom · ' + new URL(url).host : 'Draft preview';
         disposers = signed
             ? Renderer.renderEvent(display, signed, () => {}, fail, options)
-            : Renderer.render(display, {mimeType, payload, description, callToAction, actionType:'click',
+            : Renderer.render(display, {mimeType, payload, description, callToAction, actionType:'interaction',
                 link:safeLinkUrl(input('link').value) || 'https://example.com'}, () => {}, fail, options);
     }
     function fileChanged() {

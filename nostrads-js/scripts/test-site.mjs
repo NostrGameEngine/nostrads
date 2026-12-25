@@ -10,9 +10,29 @@ async function testDocumentation(runtime, page) {
     const manifest = JSON.parse(await readFile(resolve(moduleRoot, 'src/embed-integrity.json'), 'utf8'));
     const spec = await readFile(resolve(moduleRoot, '../NIP-AD.md'), 'utf8');
     assert.equal(await (await fetch(root + 'protocol.md')).text(), spec);
+    assert.match(spec, /## Adaptive viewer work/);
+    assert.match(spec, /### Optional use by clients/);
+    assert.doesNotMatch(spec, /## Computing performance|### Delegate penalty calculation|## Ranking and temporary exclusion|### Local history|IndexedDB|localStorage/);
+    const flow = spec.split('## Interaction flow')[1].split('\n## ')[0];
+    assert.match(flow, /Advertiser\s+Delegate\s+Viewer\s+Advertiser website/);
+    assert.doesNotMatch(flow, /rank|score|rating|label|penalt/i);
+    const examples = Array.from(spec.matchAll(/```json\n([\s\S]*?)\n```/g), match => JSON.parse(match[1]));
+    const events = examples.filter(example => 'kind' in example);
+    assert.deepEqual(events.map(event => event.kind), [0, 30100, 1985, 1985, 30101, 30101, 30101, 30101, 30101, 5, 1985]);
+    for (const event of events) {
+        assert.deepEqual(Object.keys(event).sort(), ['content', 'kind', 'tags']);
+        assert(event.tags.every(tag => Array.isArray(tag) && tag.every(value => typeof value === 'string')));
+        assert.equal(typeof event.content, 'string');
+        if (event.kind === 0 || event.kind === 30100) JSON.parse(event.content);
+    }
     await page.goto(root);
     await page.getByRole('heading', {name: 'How it works', exact: true}).waitFor();
     const chapters = await page.locator('#chapters a').evaluateAll(nodes => nodes.map(a => a.href));
+    assert(chapters.includes(root + 'protocol.html'));
+    assert(!chapters.includes(root + 'ranking.html'));
+    for (const asset of ['ranking.html', 'ranking.md', 'ranking.mjs']) {
+        assert.equal((await fetch(root + asset)).status, 404, asset);
+    }
     for (const chapter of chapters) {
         assert((await page.goto(chapter)).ok(), chapter);
         assert.equal(await page.locator('article h1').count(), 1);
@@ -66,8 +86,8 @@ export async function testSite(runtime, page) {
                 content:JSON.stringify({payload:text ? 'A fictional message from orbit.' : ${JSON.stringify(
                     imageUrl
                 )},link:'https://example.com',description:'Network fixture',call_to_action:'Open'}),
-                tags:[['m',text ? 'text/plain' : 'image/png'],['k','click']]
-            }, 'fixture-' + request.args[0].uid, text ? null : ${JSON.stringify(imageUrl)}]);
+                pubkey:'b'.repeat(64),tags:[['d','fixture'],['m',text ? 'text/plain' : 'image/png'],['k','interaction']]
+            }, 'a'.repeat(64), text ? null : ${JSON.stringify(imageUrl)}]);
             }
         };
         self.addEventListener('message', event => {

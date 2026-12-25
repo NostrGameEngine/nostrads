@@ -1,7 +1,7 @@
 import NostrAds from '../nostr-ads.js';
 import {getConfig, getRelays} from './options.js';
 import {safeLinkUrl} from '../ad-render.js';
-import {confirmationEndpoint} from './click-confirmation.js?v=8';
+import {confirmationEndpoint} from './click-confirmation.js?v=9';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,
@@ -143,7 +143,7 @@ export async function setupDelegates(view, lifecycle) {
             if (confirmationEndpoint(item)) {
                 const capability = document.createElement('span');
                 capability.className = 'delegate-fees';
-                capability.textContent = 'Website click confirmation';
+                capability.textContent = 'Website confirmation';
                 select.appendChild(capability);
             }
             card.appendChild(select);

@@ -12,7 +12,7 @@ import { getAds } from './components/adstore.js';
 import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js';
 import { loadCampaigns, openCampaign, pauseCreatives, invalidateCampaigns } from './components/private-campaigns.js';
 import connectQr from './components/connect-qr.js';
-import {loadDelegateDirectory} from './components/delegates.js?v=8';
+import {loadDelegateDirectory} from './components/delegates.js?v=9';
 import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js';
 
 const workspace = document.querySelector('#workspace');
@@ -266,12 +266,12 @@ function listingRow(items, title, caption, origins, expandable = false) {
     description.append(textCell(title, 'campaign-name'), textCell(caption, 'muted'));
     creative.append(thumbnail(items[0], origins), description);
     const status = campaignStatus(items);
-    const state = textCell({ published: 'Active', expired: 'Ended', local: 'Saved', paused:'Paused', draft:'Draft' }[status], `status-pill ${status}`);
+    const state = textCell({ upgrade: 'Republish', published: 'Active', expired: 'Ended', local: 'Saved', paused:'Paused', draft:'Draft' }[status], `status-pill ${status}`);
     const amount = Number(items[0].content.bid) / 1000;
     const varied = items.some((item) => item.content.bid !== items[0].content.bid);
     const price = Number.isFinite(amount) ? `${amount} ${amount === 1 ? 'sat' : 'sats'}` : '—';
     const bid = textCell(varied ? 'Varies' : price, 'bid-cell');
-    bid.append(textCell('per click', 'muted'));
+    bid.append(textCell('per interaction', 'muted'));
     const expiry = items[0].expiry;
     const date = expiry
         ? new Date(expiry * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
@@ -282,6 +282,7 @@ function listingRow(items, title, caption, origins, expandable = false) {
 }
 
 const actionPaths = {
+    code: 'M8 6l-6 6 6 6M16 6l6 6-6 6M14 4l-4 16',
     edit: 'M15 5l4 4M4 20l4.8-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z',
     pause: 'M6 4h3.5v16H6zM14.5 4H18v16h-3.5z',
     play: 'M6 4.5a1 1 0 0 1 1.5-.86l13 7.5a1 1 0 0 1 0 1.72l-13 7.5A1 1 0 0 1 6 19.5Z',
@@ -320,6 +321,9 @@ function withActions(row, group, items, actions, parent) {
         tools.append(actionButton('preview','Preview creative',() => actions.preview(items[0])));
     }
     if (parent) tools.append(actionButton('edit','Edit campaign',() => openCampaign(group, false, '', !actions.ready())));
+    if (parent && items.some(item => item.content.interaction_confirmation)) {
+        tools.append(actionButton('code','Show campaign HTML',() => openCampaign(group, false, 'tracking')));
+    }
     if (running.length) {
         tools.append(actionButton('pause','Pause ' + subject,() => actions.pause(running)));
     }
@@ -389,7 +393,7 @@ async function dashboard(epoch) {
         <div class="page-heading"><div><p class="eyebrow">Campaign manager</p><h1>Campaigns</h1><p class="muted">Manage your ads, placements and budgets.</p></div><a class="button" id="createNew" href="#new">＋ New campaign</a></div>
         <div class="metrics"><div><span>Active</span><strong id="published-count">—</strong><small>Running campaigns</small></div><div><span>Expired</span><strong id="expired-count">—</strong><small>Past their end date</small></div><div><span>Paused &amp; drafts</span><strong id="saved-count">—</strong><small>Saved privately</small></div></div>
         <div class="campaign-panel"><div class="panel-toolbar"><h2>All campaigns <span class="count" id="campaign-count">0</span></h2><button type="button" class="secondary" id="refresh">↻ Refresh</button></div>
-        <div class="filters"><label class="search-label"><span class="sr-only">Search campaigns</span><input id="campaign-search" type="search" placeholder="Search campaigns…"></label><select id="status-filter" aria-label="Campaign status"><option value="all">All statuses</option><option value="published">Published</option><option value="paused">Paused</option><option value="draft">Drafts</option><option value="expired">Expired</option><option value="local">Saved locally</option></select><select id="format-filter" aria-label="Creative format"><option value="all">All formats</option><option value="image">Image</option><option value="text">Text</option></select></div>
+        <div class="filters"><label class="search-label"><span class="sr-only">Search campaigns</span><input id="campaign-search" type="search" placeholder="Search campaigns…"></label><select id="status-filter" aria-label="Campaign status"><option value="all">All statuses</option><option value="published">Published</option><option value="upgrade">Needs republication</option><option value="paused">Paused</option><option value="draft">Drafts</option><option value="expired">Expired</option><option value="local">Saved locally</option></select><select id="format-filter" aria-label="Creative format"><option value="all">All formats</option><option value="image">Image</option><option value="text">Text</option></select></div>
         <p id="console-status" role="status"></p><div id="campaign-list"></div></div>
         `;
     document.querySelector('#refresh').addEventListener('click', () => { invalidateCampaigns(); renderRoute(); });
@@ -476,7 +480,7 @@ async function dashboard(epoch) {
         list.replaceChildren();
         const heading = document.createElement('div');
         heading.className = 'campaign-columns';
-        for (const title of ['Campaign', 'Status', 'Bid / click', 'End date', '']) heading.append(textCell(title));
+        for (const title of ['Campaign', 'Status', 'Bid / interaction', 'End date', '']) heading.append(textCell(title));
         list.append(heading);
         for (const group of groups) {
             const matchesGroup = `${group.name} ${group.id}`.toLowerCase().includes(query);
@@ -545,8 +549,8 @@ async function renderRoute() {
         workspace.innerHTML = '<p role="status">Loading campaign editor…</p>';
         try {
             const [{ mountEditor }, response] = await Promise.all([
-                import('./edit/edit.js?v=8'),
-                fetch(new URL('./edit/form.html?v=8', import.meta.url)),
+                import('./edit/edit.js?v=9'),
+                fetch(new URL('./edit/form.html?v=9', import.meta.url)),
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (epoch !== generation || getSession() !== account) return;

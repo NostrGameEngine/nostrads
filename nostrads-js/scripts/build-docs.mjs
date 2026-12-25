@@ -1,4 +1,4 @@
-import {mkdir, readFile, writeFile, copyFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile, copyFile, rm} from 'node:fs/promises';
 import {Marked} from 'marked';
 import hljs from 'highlight.js/lib/core';
 import java from 'highlight.js/lib/languages/java';
@@ -22,11 +22,15 @@ const pages = [
     ['java', 'Java', 'Integration'],
     ['network', 'Relays & Blossom', 'Integration'],
     ['moderation', 'Moderation labels', 'Integration'],
-    ['clicks', 'Click confirmation', 'Operations'],
+    ['clicks', 'Website confirmation', 'Operations'],
     ['delegate', 'Run a delegate', 'Operations'],
     ['protocol', 'NIP-AD specification', 'Reference']
 ];
 await mkdir(output, {recursive: true});
+// An incremental wiki build must also retire previously generated public files.
+for (const asset of ['ranking.html', 'ranking.md', 'ranking.mjs']) {
+    await rm(new URL(asset, output), {force: true});
+}
 for (const asset of ['docs.css', 'docs.js']) {
     await copyFile(new URL(asset, source), new URL(asset, output));
 }
@@ -52,7 +56,8 @@ for (const [index, [id, title, section]] of pages.entries()) {
         }
     });
     await writeFile(new URL(id + '.md', output), markdown);
-    const body = parser.parse(markdown).replaceAll('<table>', '<div class="table-wrap"><table>').replaceAll('</table>', '</table></div>');
+    const body = parser.parse(markdown)
+        .replaceAll('<table>', '<div class="table-wrap"><table>').replaceAll('</table>', '</table></div>');
     const links = pages.map(([page, name, group], i) =>
         (pages[i - 1]?.[2] === group ? '' : `<h2>${group}</h2>`) +
         `<a href="./${page}.html"${id === page ? ' aria-current="page"' : ''}>${name}</a>`

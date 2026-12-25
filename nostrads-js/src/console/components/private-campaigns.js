@@ -93,8 +93,8 @@ export async function saveDraft(client, campaign, card, uploaded = null) {
     if (uploaded) values.payload = uploaded;
     // Reserve the public bid identifier before publication. If the tab closes after
     // publishing, the dashboard can still recognize the live ad and avoid a second start.
-    const adId = card.stored?.data.adId || newCampaignId();
-    const data = {state:'draft', campaign, values, adId, order:card.order, marker:card.confirmation.marker,
+    const adId = card.confirmation.d;
+    const data = {state:'draft', campaign, values, adId, order:card.order, confirmation:card.confirmation.snapshot(),
         replaces:card.replaces?.id, paused:card.stored?.data.paused};
     if (file && !uploaded) {
         data.file = file === card.savedFile && card.stored?.data.file
@@ -136,7 +136,7 @@ export async function pauseCreatives(client, items, ensureCurrent) {
     return prepared;
 }
 
-async function within(promise, milliseconds) {
+export async function within(promise, milliseconds) {
     let timer;
     try {
         return await Promise.race([promise, new Promise((_, reject) => {
@@ -152,15 +152,16 @@ export async function paymentSettings(client, event) {
 
 export function bidContext(event, mode, live = false) {
     const content = JSON.parse(event.content);
-    let marker;
-    if (content.click_confirmation && mode !== 'see') {
-        const target = new URL(content.link);
-        if (mode === 'resume' || mode === 'edit') marker = target.searchParams.get('nostrads_creative');
-        target.searchParams.delete('nostrads_offer');
-        target.searchParams.delete('nostrads_creative');
-        content.link = target.href;
+    if (tag(event,'k') === 'click') {
+        content.interaction_confirmation = content.click_confirmation === true;
+        if (content.interaction_confirmation) {
+            const target = new URL(content.link);
+            target.searchParams.delete('nostrads_offer');
+            target.searchParams.delete('nostrads_creative');
+            content.link = target.href;
+        }
     }
-    return {mode, event, live, content, marker, campaign:campaignIdentity(event, content.description)};
+    return {mode, event, live, content, campaign:campaignIdentity(event, content.description)};
 }
 
 export async function restoreDraft(client, item) {
@@ -168,17 +169,17 @@ export async function restoreDraft(client, item) {
     if (data.state === 'paused') return {
         ...bidContext(data.paused, 'resume'), ...await paymentSettings(client, data.paused), stored:item.stored
     };
-    return {mode:'draft', event:{}, content:{}, stored:item.stored, marker:data.marker,
+    return {mode:'draft', event:{}, content:{}, stored:item.stored,
         draft:{values:data.values, file:data.file ? await loadFile(client, data.file) : null}};
 }
 
 function addPrivate(groups, records) {
     const byId = new Map(groups.map(group => [group.id,group]));
-    const published = new Set(groups.flatMap(group => group.creatives.map(item => tag(item.event, 'd'))));
+    const published = new Map(groups.flatMap(group => group.creatives.map(item => [tag(item.event, 'd'), item.event.id])));
     records.sort((a,b) => (a.data.order ?? 0) - (b.data.order ?? 0));
     for (const record of records) {
         const {campaign, values, paused, replaces, state} = record.data;
-        if (record.data.adId && published.has(record.data.adId)) continue;
+        if (record.data.adId && published.has(record.data.adId) && published.get(record.data.adId) !== replaces) continue;
         const group = byId.get(campaign.id) || {...campaign, creatives:[]};
         const original = paused?.id || replaces;
         const existing = original && group.creatives.find(item => item.event?.id === original);

@@ -285,7 +285,7 @@ export async function testGetStarted(runtime, page) {
         body: `self.invocations=[]; self.addEventListener('message', event => {
             const request=JSON.parse(event.data); if(request.type!=='invoke') return;
             self.invocations.push(request);
-            const result=request.method==='loadAd' ? [{content:JSON.stringify({payload:'Live text ad',link:'https://example.com'}),tags:[['m','text/plain'],['k','click']]},'embedded-fixture'] : true;
+            const result=request.method==='loadAd' ? [{content:JSON.stringify({payload:'Live text ad',link:'https://example.com'}),pubkey:'b'.repeat(64),tags:[['d','fixture'],['m','text/plain'],['k','interaction']]},'a'.repeat(64)] : true;
             self.postMessage(JSON.stringify({type:'result',invkId:request.invkId,result}));
         });`
     }));

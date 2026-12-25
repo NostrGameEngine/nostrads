@@ -58,7 +58,7 @@ const now = Math.floor(Date.now() / 1000);
 const profile = (privateKey, createdAt, tags, content) => signEvent({kind:0, created_at:createdAt, tags, content:JSON.stringify(content)}, privateKey);
 const delegate = profile(walletKey, now, [['t','nip-ad:delegate']], {
     name:'Public delegate', about:'A public provider', verified:true, 'nostrads:fees':'1000:0.01:10000',
-    'nostrads:click_confirmation': {url:'https://delegate.example/confirm'}
+    'nostrads:bid_difficulty': 8, 'nostrads:interaction_confirmation': {url:'https://delegate.example/confirm'}
 });
 const older = profile(walletKey, now - 10, [['t','nip-ad:delegate']], {name:'Outdated delegate'});
 const unmarked = profile(advertiserKey, now, [['t','nip-ad:advertiser']], {name:'Advertiser'});
@@ -335,7 +335,7 @@ try {
     const gap = label.x - checkbox.x - checkbox.width;
     assert(checkbox.width >= 16 && gap >= 4 && gap <= 14 && Math.abs(checkbox.y - label.y) <= 3,
         'confirmation label is detached from its checkbox');
-    assert.match(await page.locator('#click-confirmation-status').textContent(),/Server setup is required/);
+    assert.match(await page.locator('#click-confirmation-status').textContent(),/confirms an interaction/);
     await page.locator('#click-confirmation').check();
     await page.locator('#confirmation-setup').waitFor();
     assert(await page.locator('#add-creative').isEnabled());
@@ -363,10 +363,10 @@ try {
     await page.locator('[name="context"]').fill('Website confirmation test');
     const campaignHTML = () => page.locator('#confirmation-browser-code').textContent();
     const draftHtml = await campaignHTML();
-    assert(draftHtml.includes('https://advertiser.example/nostrads/confirm/'));
+    assert(draftHtml.includes('https://delegate.example/confirm'));
     assert(await page.locator('#copy-confirmation-browser').isEnabled());
     await page.locator('[name="link"]').fill('https://other.example/new');
-    assert((await campaignHTML()).includes('https://other.example/nostrads/confirm/'));
+    assert.equal(await campaignHTML(),draftHtml);
     await page.locator('[name="link"]').fill('https://advertiser.example/landing?existing=1#section');
     assert.equal(await campaignHTML(), draftHtml);
     await page.locator('#submit').click();
@@ -378,28 +378,22 @@ try {
     const campaignTag = campaign.tags.find(tag => tag[0] === 'campaign');
     assert.match(campaignTag[1], /^[0-9a-f]{64}$/);
     assert.equal(campaignTag[2], 'Summer collection');
-    assert.equal(campaign.tags.find(tag=>tag[0]==='k')[1],'click');
+    assert.equal(campaign.tags.find(tag=>tag[0]==='k')[1],'interaction');
     const content=JSON.parse(campaign.content);
     assert.equal(content.max_routing_fee_msats,7500);
-    assert.equal(content.click_confirmation,true);
+    assert.equal(content.interaction_confirmation,true);
     const destination = new URL(content.link);
-    const firstMarker = destination.searchParams.get('nostrads_creative');
-    assert.match(firstMarker, /^[0-9a-f]{64}$/);
-    assert.equal(destination.searchParams.get('nostrads_offer'),'$OFFER_ID');
-    destination.searchParams.delete('nostrads_creative');
-    destination.searchParams.delete('nostrads_offer');
+    const creativeId = event => event.tags.find(tag => tag[0] === 'd')[1];
+    const firstMarker = creativeId(campaign);
+    assert.match(firstMarker,/^[0-9a-f]{64}$/);
     assert.equal(destination.href,'https://advertiser.example/landing?existing=1#section');
-    const secret=await page.locator('#confirmation-secret').inputValue();
-    assert.match(secret,/^[0-9a-f]{64}$/);
+    const secret=JSON.parse(draftHtml.match(/"secret": ("[0-9a-f]{64}")/)[1]);
     const browserSnippet = await page.locator('#confirmation-browser-code').textContent();
     assert(browserSnippet.startsWith('<script>') && browserSnippet.endsWith('</script>'));
     assert.equal(browserSnippet, draftHtml);
-    const websiteEndpoint = 'https://advertiser.example/nostrads/confirm/' + firstMarker;
-    assert.equal(await page.locator('#website-endpoint').textContent(), websiteEndpoint);
-    assert(browserSnippet.includes(websiteEndpoint));
-    assert(!browserSnippet.includes('delegate.example'));
-    assert((await page.locator('#confirmation-code').textContent()).includes('https://delegate.example/confirm'));
-    assert(!browserSnippet.includes(secret) && !browserSnippet.includes('BID_ID'));
+    const websiteEndpoint = 'https://delegate.example/confirm';
+    assert(browserSnippet.includes(websiteEndpoint) && browserSnippet.includes(firstMarker));
+    assert(browserSnippet.includes(secret) && !browserSnippet.includes(campaign.id));
     assert(!browserSnippet.includes(campaignTag[1]), 'the group ID was used to confirm a creative');
     assert(await page.locator('#copy-confirmation-browser').isEnabled());
     await page.evaluate(() => {
@@ -414,17 +408,17 @@ try {
     const website = await context.newPage();
     const visit = new URL(content.link);
     const offerId = 'c'.repeat(64);
-    visit.searchParams.set('nostrads_offer', offerId);
+    visit.hash += '&nostrads-bid-author='+campaign.pubkey+'&nostrads-bid-d='+firstMarker+'&nostrads-bid-offer='+offerId;
     await website.route('**/*', route => {
         if (route.request().isNavigationRequest()) {
             return route.fulfill({contentType:'text/html', body:`<!doctype html><body>${copied}</body>`});
         }
-        return route.fulfill({status:204});
+        return route.fulfill({status:204, headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type'}});
     });
     const [post] = await Promise.all([website.waitForRequest(websiteEndpoint), website.goto(visit.href)]);
     assert.equal(post.method(), 'POST');
     assert.equal(post.headers().origin, visit.origin);
-    assert.deepEqual(post.postDataJSON(), {offer_id:offerId});
+    assert.deepEqual(post.postDataJSON(), {author:campaign.pubkey,d:firstMarker,offer_id:offerId,secret});
     await website.close();
 
     // On an HTTP LAN the async Clipboard API is unavailable.
@@ -443,7 +437,7 @@ try {
         delete document.execCommand;
         delete navigator.clipboard;
     });
-    assert((await page.locator('#confirmation-code').textContent()).includes('/nostrads/confirm/' + firstMarker));
+
     const campaignShared=secp256k1.getSharedSecret(walletKey,'02'+campaign.pubkey).slice(1);
     const payload=JSON.parse(decrypt(campaign.tags.find(tag=>tag[0]==='D')[2],'nip44_v2',campaignShared));
     assert.equal(payload.confirmationSecret,secret);
@@ -451,13 +445,7 @@ try {
     assert(!JSON.stringify(campaign).includes(secret),'confirmation secret was published in plaintext');
     assert.equal(await page.locator('#confirmation-copy-status').textContent(), 'HTML copied.');
     assert(await page.locator('#confirmation-language').isHidden());
-    await page.locator('#confirmation-server summary').click();
-    for (const language of ['php','python','node']) {
-        await page.locator('#confirmation-language').selectOption(language);
-        assert((await page.locator('#confirmation-code').textContent()).includes(campaign.id));
-    }
-    assert.equal(await page.locator('#confirmation-browser-code').textContent(), browserSnippet);
-    await page.locator('#confirmation-server summary').click();
+    assert(await page.locator('#confirmation-server').isHidden());
     await mkdir(new URL('../build/qa/click-confirmation/',import.meta.url),{recursive:true});
     const desktop = page.viewportSize();
     for (const width of [desktop.width, 390]) {
@@ -475,10 +463,7 @@ try {
     await page.getByRole('button', {name:'Copy HTML', exact:true}).waitFor();
     assert.equal(await page.locator('#confirmation-browser-code').textContent(), browserSnippet);
     assert(await page.locator('#confirmation-secret').isHidden());
-    await page.locator('#confirmation-server summary').click();
-    await page.locator('#load-confirmation-setup').click();
-    await page.waitForFunction(()=>/^[0-9a-f]{64}$/.test(document.querySelector('#confirmation-secret').value));
-    assert.equal(await page.locator('#confirmation-secret').inputValue(),secret,'campaign owner could not recover setup code');
+    assert((await campaignHTML()).includes(secret),'campaign owner could not recover setup code');
     const originalView = page.url();
     await page.locator('.duplicate-creative').click();
     await page.getByRole('heading', {name:'Duplicate creative'}).waitFor();
@@ -605,7 +590,8 @@ try {
     await waitForCampaigns();
     assert.equal(campaigns.length, 3);
     assert.deepEqual(campaigns[2].tags.find(tag => tag[0] === 'campaign'), campaignTag);
-    assert.deepEqual([...cancelled], [variant.id], 'editing should only cancel the previous version of this creative');
+    assert.equal(creativeId(campaigns[2]),creativeId(variant));
+    assert.deepEqual([...cancelled], [variant.id], 'only withdraw the superseded revision');
     await page.locator('.campaign-toggle').click();
     assert.equal(await page.locator('.campaign-variants .campaign-row').count(), 2);
     page.once('dialog', dialog => dialog.accept());
@@ -650,7 +636,7 @@ try {
     await page.setViewportSize({width:1366,height:900});
     const alternateKey = key(30);
     const alternate = profile(alternateKey, now, [['t','nip-ad:delegate']], {
-        name:'Second delegate', 'nostrads:click_confirmation': {url:'https://second.example/confirm'}
+        name:'Second delegate', 'nostrads:bid_difficulty': 8, 'nostrads:interaction_confirmation': {url:'https://second.example/confirm'}
     });
     additionalDelegates.push(alternate);
     await page.goto(runtime.base+'/src/console/?creative-test#new');
@@ -750,8 +736,7 @@ try {
     await page.locator('#submit').waitFor({state:'hidden'});
     assert.equal(await campaignHTML(), sharedHtml);
     assert.equal(await page.locator('#confirmation-count').textContent(), '2 creatives');
-    assert.equal(await page.locator('#confirmation-creative option').count(), 2);
-    await page.locator('#confirmation-server summary').click();
+    assert(await page.locator('#confirmation-server').isHidden());
     assert.equal(campaigns.length,beforeGroup + 2,'a previously published creative was submitted twice');
     const pair = campaigns.slice(beforeGroup);
     const campaignTags = pair.map(event=>event.tags.find(tag=>tag[0]==='campaign'));
@@ -761,45 +746,39 @@ try {
     const secrets = [];
     for (const [index, bid] of pair.entries()) {
         assert(verifyEvent(bid));
-        await page.locator('#confirmation-creative').selectOption(bid.id);
-        const marker = new URL(JSON.parse(bid.content).link).searchParams.get('nostrads_creative');
+        const marker = creativeId(bid);
         assert.match(marker, /^[0-9a-f]{64}$/);
         assert(sharedHtml.includes(marker));
-        assert((await page.locator('#confirmation-code').textContent()).includes('/nostrads/confirm/' + marker));
-        assert((await page.locator('#confirmation-code').textContent()).includes(bid.id));
-        const variable = await page.locator('#confirmation-secret-label').textContent();
-        assert.equal(variable, 'NOSTRADS_CONFIRMATION_SECRET_' + bid.id.slice(0,24).toUpperCase());
-        assert((await page.locator('#confirmation-code').textContent()).includes(variable));
         const delegated = bid.tags.find(tag=>tag[0]==='D');
         assert.equal(delegated[1], index === 0 ? walletPubkey : alternate.pubkey);
-        assert.equal(await page.locator('#delegate-endpoint').textContent(), index === 0
-            ? 'https://delegate.example/confirm' : 'https://second.example/confirm');
+        assert(sharedHtml.includes(index === 0 ? 'https://delegate.example/confirm' : 'https://second.example/confirm'));
         const sharedKey = secp256k1.getSharedSecret(index === 0 ? walletKey : alternateKey,'02'+bid.pubkey).slice(1);
         const settings = JSON.parse(decrypt(delegated[2], 'nip44_v2', sharedKey));
         assert.equal(settings.dailyBudget,[12000,22000][index]);
-        assert.equal(await page.locator('#confirmation-secret').inputValue(),settings.confirmationSecret);
+        assert(sharedHtml.includes(settings.confirmationSecret));
         secrets.push(settings.confirmationSecret);
     }
     assert.notEqual(secrets[0],secrets[1]);
-    assert(secrets.every(secret => !sharedHtml.includes(secret)));
+    assert(secrets.every(secret => sharedHtml.includes(secret)));
     const landingPage = await context.newPage();
     const submissions = [];
     await landingPage.route('**/*', route => {
         if (route.request().isNavigationRequest()) {
             return route.fulfill({contentType:'text/html', body:`<!doctype html><body>${sharedHtml}</body>`});
         }
-        submissions.push(route.request().url());
-        return route.fulfill({status:204});
+        if (route.request().method() === 'POST') submissions.push(route.request().url());
+        return route.fulfill({status:204, headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type'}});
     });
     for (const bid of pair) {
+        await landingPage.goto('about:blank');
         const url = new URL(JSON.parse(bid.content).link);
-        url.searchParams.set('nostrads_offer', offerId);
-        const path = url.origin + '/nostrads/confirm/' + url.searchParams.get('nostrads_creative');
+        url.hash = 'nostrads-bid-author='+bid.pubkey+'&nostrads-bid-d='+creativeId(bid)+'&nostrads-bid-offer='+offerId;
+        const path = bid === pair[0] ? 'https://delegate.example/confirm' : 'https://second.example/confirm';
         await Promise.all([landingPage.waitForResponse(path),landingPage.goto(url.href)]);
         assert.deepEqual(submissions.splice(0),[path]);
     }
     await landingPage.close();
-    await page.locator('#confirmation-server summary').click();
+
     await page.locator('#confirmation-setup').screenshot({path:new URL('../build/qa/click-confirmation/campaign.png',import.meta.url).pathname});
     // Publish a copy of a signed creative and check that the original stays live.
     const cancellationsBeforeCopy = [...cancelled];
@@ -812,15 +791,7 @@ try {
     }));
     await page.locator('#copy-confirmation-browser:enabled').waitFor();
     assert.equal(await campaignHTML(), sharedHtml, 'reopening a creative lost its siblings');
-    await page.locator('#confirmation-server summary').click();
-    await page.locator('#confirmation-creative').selectOption(pair[1].id);
-    await page.waitForFunction(()=>document.querySelector('#delegate-endpoint').textContent==='https://second.example/confirm');
-    await page.locator('#load-confirmation-setup').click();
-    await page.waitForFunction(()=>document.querySelector('#confirmation-secret').value.length===64);
-    assert.equal(await page.locator('#confirmation-secret').inputValue(),secrets[1]);
-    await page.locator('#confirmation-creative').selectOption(pair[0].id);
-    assert.equal(await page.locator('#confirmation-secret').inputValue(),'');
-    await page.waitForFunction(()=>document.querySelector('#delegate-endpoint').textContent==='https://delegate.example/confirm');
+    assert(secrets.every(secret => sharedHtml.includes(secret)));
     await page.locator('.duplicate-creative').click();
     await page.getByRole('heading', {name:'Duplicate creative'}).waitFor();
     await page.locator('#payloadText').fill('Different text');
@@ -835,14 +806,12 @@ try {
     const tag = (event, name) => event.tags.find(tag=>tag[0]===name)[1];
     assert.notEqual(tag(duplicate,'d'),tag(pair[0],'d'));
     assert.equal(JSON.parse(duplicate.content).payload,'Different text');
-    const marker = event => new URL(JSON.parse(event.content).link).searchParams.get('nostrads_creative');
+    const marker = creativeId;
     assert.notEqual(marker(duplicate),marker(pair[0]));
-    assert.notEqual(await page.locator('#confirmation-secret').inputValue(),secrets[0]);
+
     assert.equal(await page.locator('#confirmation-count').textContent(), '3 creatives');
     for (const event of [duplicate, ...pair]) assert((await campaignHTML()).includes(marker(event)));
-    await page.locator('#confirmation-server summary').click();
-    await page.locator('#confirmation-creative').selectOption(duplicate.id);
-    assert((await page.locator('#confirmation-code').textContent()).includes(duplicate.id));
+    assert(!(await campaignHTML()).includes(duplicate.id));
 
     // Switching from replacement to duplication must preserve edits and the live original.
     await page.goto(runtime.base+'/src/console/#edit?'+new URLSearchParams({
@@ -860,7 +829,8 @@ try {
     assert.equal(await page.locator('#nwc').inputValue(), config.testmode_config.nwc);
     await page.locator('#submit').click();
     await page.locator('#submit').waitFor({state:'hidden'});
-    await page.locator('#copy-confirmation-browser:enabled').waitFor();
+    await page.waitForFunction(()=>!document.querySelector('#copy-confirmation-browser')?.disabled || !document.querySelector('#confirmation-draft').textContent.includes('Loading'));
+    assert.equal(await page.locator('#copy-confirmation-browser').isEnabled(),true,await page.locator('#confirmation-draft').textContent());
     assert.deepEqual([...cancelled], cancellationsBeforeCopy);
     assert.equal(campaigns.length,beforeGroup + 4);
     assert.equal(JSON.parse(campaigns.at(-1).content).payload,'Edited copy');
@@ -1023,7 +993,7 @@ try {
     const images = campaigns.slice(photoCount);
     assert.equal(new Set(images.map(e=>JSON.parse(e.content).payload)).size,3);
     for (const event of images) {
-        assert.equal(JSON.parse(event.content).click_confirmation,true);
+        assert.equal(JSON.parse(event.content).interaction_confirmation,true);
         const tags = name=>event.tags.filter(tag=>tag[0]===name).map(tag=>tag[1]).sort();
         assert.deepEqual(tags('l'),['en','it']);
         assert.deepEqual(tags('t'),['150','151']);
@@ -1069,13 +1039,13 @@ try {
     await page.locator('#adForm:visible').waitFor();
     await page.waitForFunction(()=>document.querySelector('#submit')?.hidden || document.querySelector('#error')?.innerText);
     assert.equal(await page.locator('#error').textContent(),'');
-    await page.locator('#confirmation-server').waitFor();
+    await page.locator('#copy-confirmation-browser:enabled').waitFor();
     assert.equal(campaigns.length,photoCount+6);
-    assert.equal(await page.locator('#confirmation-creative option').count(),3);
+    assert.equal(await page.locator('#confirmation-count').textContent(),'3 creatives');
     const resumed = campaigns.slice(-3);
-    const creativeMarker = event => new URL(JSON.parse(event.content).link).searchParams.get('nostrads_creative');
+    const creativeMarker = creativeId;
     assert.deepEqual(resumed.map(creativeMarker).sort(),images.map(creativeMarker).sort());
-    assert.equal(new Set([...images,...resumed].map(event=>event.tags.find(tag=>tag[0]==='d')[1])).size,6);
+    assert.equal(new Set([...images,...resumed].map(creativeId)).size,3);
     await cleanLogin();
     await groupRow.locator('.campaign-toggle').click();
     const rows = page.locator('.campaign-group').filter({has:groupRow}).locator('.campaign-variants .campaign-line');
@@ -1117,5 +1087,76 @@ try {
     assert.equal(uploaded.size,3);
     assert.deepEqual(errors,[]);
     console.log('Private save, account recovery, three independent uploads, verified previews, pause and resume passed.');
+    // Simulate an existing owner logging in on a device with no cached campaign data.
+    const groupId = 'c'.repeat(64);
+    const old = images.map((image,index) => {
+        const content = JSON.parse(image.content);
+        delete content.interaction_confirmation;
+        delete content.conversion_days;
+        content.click_confirmation = true;
+        content.link = 'https://store.example/offer?color=blue&nostrads_creative=old&nostrads_offer=$OFFER_ID#top';
+        const tags = image.tags.filter(t => t[0] !== 'nonce').map(t => {
+            if (t[0] === 'k') return ['k','click'];
+            if (t[0] === 'd') return ['d','legacy-id-' + index];
+            if (t[0] === 'campaign') return ['campaign',groupId,'Legacy collection'];
+            return t;
+        });
+        return signEvent({kind:30100,created_at:now-120,content:JSON.stringify(content),tags},key(1));
+    });
+    assert(old.every(event=>verifyEvent(event) && event.pubkey === images[0].pubkey));
+    campaigns.push(...old);
+    config.testmode = false;
+    await cleanLogin();
+    const legacy = page.locator('.campaign-line').filter({has:page.locator('.campaign-name',{hasText:'Legacy collection'})});
+    assert.match(await legacy.textContent(),/Republish/);
+    await legacy.getByRole('button',{name:'Edit campaign'}).click();
+    await page.locator('#adForm:visible').waitFor();
+    await page.waitForFunction(()=>Array.from(document.querySelectorAll('#creative-list [name="nwc"]')).filter(el=>el.value && !el.disabled).length===3,null,{timeout:13000}).catch(async e=>{
+        console.log('legacy fields',await cards.evaluateAll(items=>items.map(item=>[item.querySelector('[name="nwc"]').value.length,item.querySelector('[name="dailyBudget"]').value.length,item.querySelector('[name="nwc"]').disabled,item.querySelector('[data-field="duplicate-note"]').textContent,item.querySelector('.creative-state').textContent])));
+        throw e;
+    });
+    assert.equal(await cards.count(),3);
+    for(const card of await cards.all()) {
+        assert.equal(await field(card,'link').inputValue(),'https://store.example/offer?color=blue#top');
+        assert.equal(await field(card,'nwc').inputValue(),customWallet);
+        assert(await field(card,'clickConfirmation').isChecked());
+    }
+    await page.locator('#submit:enabled').click();
+    await page.locator('#submit').waitFor({state:'hidden'});
+    const republished = campaigns.slice(-3);
+    assert.deepEqual(republished.map(creativeId).sort(),old.map(creativeId).sort());
+    assert(republished.every(event=>verifyEvent(event) && tag(event,'k')==='interaction' && tag(event,'nonce')));
+    const originalHtml = await campaignHTML();
+    for(const event of republished) assert(originalHtml.includes(creativeId(event)));
+    await cleanLogin();
+    await legacy.getByRole('button',{name:'Show campaign HTML'}).click();
+    await page.locator('#copy-confirmation-browser:enabled').waitFor({timeout:18000}).catch(async e=>{
+        console.log('HTML status',await page.locator('#confirmation-draft').textContent());
+        throw e;
+    });
+    assert.equal(await campaignHTML(),originalHtml);
+    await first.evaluate(el=>el.open=true);
+    await first.locator('.edit-creative').click();
+    await first.locator('[name="description"]:enabled').waitFor();
+    assert.equal(await campaignHTML(),originalHtml,'an edit must retain all stable routes');
+    await first.locator('[data-field="confirmation-method"]').selectOption('server');
+    await page.locator('#confirmation-server summary').click();
+    const rotated = await page.locator('#confirmation-secret').inputValue();
+    assert.match(rotated,/^[0-9a-f]{64}$/);
+    assert(!originalHtml.includes(rotated) && !(await campaignHTML()).includes(rotated));
+    assert((await campaignHTML()).includes('/nostrads/confirm/'));
+    await page.locator('#submit').click();
+    await page.locator('#submit').waitFor({state:'hidden'});
+    const rotatedHtml = await campaignHTML();
+    await cleanLogin();
+    await legacy.getByRole('button',{name:'Show campaign HTML'}).click();
+    await page.locator('#copy-confirmation-browser:enabled').waitFor({timeout:18000}).catch(async e=>{
+        console.log('HTML status',await page.locator('#confirmation-draft').textContent());
+        throw e;
+    });
+    assert.equal(await campaignHTML(),rotatedHtml);
+    assert.equal(await page.locator('#confirmation-secret').inputValue(),rotated);
+    assert.deepEqual(errors,[]);
+    console.log('Legacy recovery, three signed replacements, stable tracking and rotation survived clean login.');
     await context.close();
 } finally {await runtime.close();}

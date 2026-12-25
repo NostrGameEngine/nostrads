@@ -91,7 +91,7 @@ try {
                     document.body.appendChild(target);
                     window.imageDisposers = renderer.render(target, {
                         payload:'https://media.example/' + hash + '.png', mimeType:'image/png',
-                        link:'https://example.com', actionType:'click'
+                        link:'https://example.com', actionType:'interaction'
                     }, () => {}, error => { target.dataset.error = error; },
                     {verifyImage:true, allowedImageOrigins:['https://media.example']});
                 }, hash);
@@ -127,7 +127,7 @@ try {
                 return new Promise(resolve => {
                     renderer.render(target, {
                         payload: 'https://media.example/redirect.png', mimeType: 'image/png',
-                        link: 'https://example.com', actionType: 'click'
+                        link: 'https://example.com', actionType: 'interaction'
                     }, () => resolve(false), () => resolve(true), {allowedImageOrigins: ['https://media.example']});
                     setTimeout(() => resolve(false), 3000);
                 });
@@ -144,8 +144,8 @@ try {
                 document.body.appendChild(target);
                 window.trustedConfirmations = 0;
                 window.open = url => { window.trustedOpened = url; };
-                const event = {content:JSON.stringify({payload:'Activate',link:'https://example.com/?existing=1&nostrads_offer=$OFFER_ID#section'}),
-                    tags:[['m','text/plain'],['k','click']]};
+                const event = {content:JSON.stringify({payload:'Activate',link:'https://example.com/?existing=1#section'}),
+                    pubkey:'b'.repeat(64),tags:[['d','some/id &é'],['m','text/plain'],['k','interaction']]};
                 const original = event.content;
                 renderer.renderEvent(target, event,
                     () => window.trustedConfirmations++, error => { throw new Error(error); }, {offerId:'a'.repeat(64)});
@@ -154,7 +154,7 @@ try {
             await page.locator('#trusted-click').click();
             await page.locator('#trusted-click').press('Enter');
             assert.equal(await page.evaluate(() => window.trustedConfirmations), 1, 'real activations were not confirmed exactly once');
-            assert.equal(await page.evaluate(() => window.trustedOpened), 'https://example.com/?existing=1&nostrads_offer='+'a'.repeat(64)+'#section');
+            assert.equal(await page.evaluate(() => window.trustedOpened), 'https://example.com/?existing=1#section&nostrads-bid-author='+'b'.repeat(64)+'&nostrads-bid-d=some%2Fid%20%26%C3%A9&nostrads-bid-offer='+'a'.repeat(64));
         }
     } else {
         const {testSite} = await import('./test-site.mjs');

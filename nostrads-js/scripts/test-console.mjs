@@ -24,7 +24,7 @@ const fixture = signEvent(
         tags: [
             ['d', 'console-test'],
             ['m', 'text/plain'],
-            ['k', 'click'],
+            ['k', 'interaction'],
             ['s', '480x60'],
             ['expiration', String(now + 86400)],
         ],
@@ -46,7 +46,7 @@ const imageFixture = signEvent(
         tags: [
             ['d', 'console-image-test'],
             ['m', 'image/png'],
-            ['k', 'click'],
+            ['k', 'interaction'],
             ['s', '256x256'],
             ['expiration', String(now + 86400)],
         ],

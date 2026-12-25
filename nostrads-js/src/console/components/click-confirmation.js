@@ -1,259 +1,198 @@
 import {safeLinkUrl} from '../ad-render.js';
 
 export function confirmationEndpoint(profile) {
-    const capability = profile?.['nostrads:click_confirmation'];
+    const capability = profile?.['nostrads:interaction_confirmation'];
     if (!safeLinkUrl(capability?.url)) return null;
     const url = new URL(capability.url);
     return url.pathname === '/confirm' && !url.search && !url.hash ? url.href : null;
-}
-
-function secretName(bidId) {
-    return 'NOSTRADS_CONFIRMATION_SECRET_' + bidId.slice(0, 24).toUpperCase();
 }
 
 function randomId() {
     return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-// New creatives reserve a public route while drafting. Existing installations with
-// a shorter marker (or none) still use the original signed bid ID in the path.
-function websiteRoute(link, bidId) {
-    if (!safeLinkUrl(link)) throw new Error('Invalid landing page');
-    const landing = new URL(link);
-    const markers = landing.searchParams.getAll('nostrads_creative');
-    if (markers.length > 1 || (markers.length && !/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/.test(markers[0]))) {
-        throw new Error('Invalid creative marker');
-    }
-    const marker = markers[0];
-    const route = marker?.length === 64 ? marker : bidId;
-    if (!/^[0-9a-f]{64}$/.test(route)) throw new Error('Invalid bid ID');
-    const key = marker || landing.origin + landing.pathname;
-    return [key, landing.origin + '/nostrads/confirm/' + route];
-}
+const hex = /^[0-9a-f]{64}$/;
+const tag = (event, name) => event.tags?.find(row => row[0] === name)?.[1];
+const literal = value => JSON.stringify(value).replaceAll('<', '\\u003c');
 
-export function browserConfirmationSnippet(creatives) {
-    const routes = creatives.map(({link, bidId}) => websiteRoute(link, bidId));
-    if (!routes.length || new Set(routes.map(([key]) => key)).size !== routes.length) {
-        throw new Error('Each creative needs a unique tracking link. Republish creatives with duplicate tracking links.');
+export function browserConfirmationSnippet(author, creatives) {
+    if (!hex.test(author) || !creatives.length) throw new Error('Missing advertiser or creative.');
+    const routes = new Map();
+    for (const {d, endpoint, secret, mode} of creatives) {
+        if (typeof d !== 'string' || !d.trim() || d.length > 256 || routes.has(d) || !hex.test(secret) ||
+            !confirmationEndpoint({'nostrads:interaction_confirmation': {url:endpoint}})) {
+            throw new Error('Check each creative’s identifier and delegate.');
+        }
+        // Never serialize the server credential into a public script.
+        routes.set(d, mode === 'server' ? {url:serverPath(d)} : {url:endpoint, secret});
     }
-    routes.sort(([a], [b]) => a.localeCompare(b));
-    const entries = JSON.stringify(Object.fromEntries(routes), null, 4).replaceAll('<', '\\u003c');
-    const fallback = routes.some(([key]) => key.startsWith('https://'))
-        ? 'markers[0] ?? (location.origin + location.pathname)' : 'markers[0]';
+    const entries = JSON.stringify([...routes].sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0), null, 2).replaceAll('<', '\\u003c').replaceAll('\n', '\n    ');
     return `<script>
 (() => {
-    const query = new URLSearchParams(location.search);
-    const markers = query.getAll('nostrads_creative');
-    const offers = query.getAll('nostrads_offer');
-    if (offers.length !== 1 || !/^[0-9a-f]{64}$/.test(offers[0])) return;
-    if (markers.length > 1 || (markers.length && !/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/.test(markers[0]))) return;
-
-    const routes = ${entries.replaceAll('\n', '\n    ')};
-    const key = ${fallback};
-    if (!Object.hasOwn(routes, key)) return;
-    const target = routes[key];
-    if (new URL(target).origin !== location.origin) return;
-
-    fetch(target, {
-        method: 'POST',
-        mode: 'same-origin',
-        redirect: 'error',
-        keepalive: true,
+    const params = new URLSearchParams(location.hash.slice(1));
+    const read = key => {
+        const values = params.getAll('nostrads-bid-' + key);
+        return values.length === 1 ? values[0] : null;
+    };
+    const author = read('author');
+    const d = read('d');
+    const offer_id = read('offer');
+    if (author !== ${literal(author)} || !/^[0-9a-f]{64}$/.test(offer_id || '')) return;
+    const routes = new Map(${entries});
+    const route = routes.get(d);
+    if (!route) return;
+    const body = {author, d, offer_id};
+    if (route.secret) body.secret = route.secret;
+    fetch(new URL(route.url, location.origin), {
+        method: 'POST', redirect: 'error', keepalive: true,
+        credentials: route.secret ? 'omit' : 'same-origin',
         referrerPolicy: 'no-referrer',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({offer_id: offers[0]})
+        body: JSON.stringify(body)
     }).catch(() => {});
 })();
 </script>`;
 }
 
-export function confirmationSnippet(language, endpoint, bidId, landingPage) {
-    if (!/^[0-9a-f]{64}$/.test(bidId)) throw new Error('Invalid bid ID');
-    const websitePath = new URL(websiteRoute(landingPage, bidId)[1]).pathname;
-    if (!confirmationEndpoint({
-        'nostrads:click_confirmation': {url: endpoint}
-    })) throw new Error('Invalid campaign setup');
-    const landing = new URL(landingPage);
-    const variable = secretName(bidId);
-    const suffix = bidId.slice(0, 24);
-    const origin = JSON.stringify(landing.origin);
-    const phpQuote = value => "'" + value.replaceAll('\\', '\\\\').replaceAll("'", "\\'") + "'";
-    if (language === 'php') return `<?php
-// Route POST ${websitePath} to this PHP file. Requires PHP cURL.
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' ||
-    ($_SERVER['HTTP_ORIGIN'] ?? '') !== ${phpQuote(landing.origin)}) {
-    http_response_code(403);
-    exit;
+// Encode the public identifier only. Never derive paths or names from the secret.
+function suffix(d) {
+    return Array.from(new TextEncoder().encode(d), b => b.toString(16).padStart(2, '0')).join('');
 }
-if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0])) !== 'application/json') {
-    http_response_code(415);
-    exit;
-}
-$raw = file_get_contents('php://input', false, null, 0, 257);
-if ($raw === false || strlen($raw) > 256) {
+const serverPath = d => '/nostrads/confirm/' + suffix(d);
+const secretName = d => 'NOSTRADS_SECRET_' + suffix(d).toUpperCase();
+
+export function confirmationSnippet(language, author, {d, endpoint, link}) {
+    const path = serverPath(d);
+    const origin = literal(new URL(link).origin);
+    const variable = secretName(d);
+    const target = literal(endpoint);
+    const expected = literal(d);
+    if (language === 'python') return `import os, re, requests
+from flask import request, abort
+
+@app.post('${path}')
+def confirm_${suffix(d)}():
+    data = request.get_json()
+    if request.headers.get('Origin') != ${origin} or not isinstance(data, dict):
+        abort(403)
+    offer = data.get('offer_id')
+    if data.get('author') != '${author}' or data.get('d') != ${expected} or not isinstance(offer, str) or not re.fullmatch('[a-f0-9]{64}', offer):
+        abort(400)
+    # Verify the conversion here, or save this offer and send after checkout.
+    result = requests.post(${target}, timeout=10, allow_redirects=False, json={
+        'author': '${author}', 'd': ${expected}, 'offer_id': offer,
+        'secret': os.environ['${variable}']
+    })
+    return '', 204 if result.status_code == 200 else 502`;
+    if (language === 'php') {
+        const quote = value => "'" + value.replaceAll('\\','\\\\').replaceAll("'", "\\'") + "'";
+        return `<?php
+// Route POST ${path} to this file.
+$data = json_decode(file_get_contents('php://input'), true);
+$offer = $data['offer_id'] ?? '';
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_ORIGIN'] ?? '') !== ${quote(new URL(link).origin)} ||
+    ($data['author'] ?? '') !== '${author}' || ($data['d'] ?? '') !== ${quote(d)} ||
+    !is_string($offer) || !preg_match('/^[0-9a-f]{64}$/D', $offer)) {
     http_response_code(400);
     exit;
 }
-$offer = json_decode($raw, true)['offer_id'] ?? '';
-if (!is_string($offer) || !preg_match('/^[0-9a-f]{64}$/D', $offer)) {
-    http_response_code(400);
-    exit;
-}
-function confirmNostrAdsClick_${suffix}($offer) {
-    $secret = getenv('${variable}');
-    if (!is_string($secret) || !preg_match('/^[0-9a-f]{64}$/D', $secret)) {
-        throw new RuntimeException('Set ${variable} on the server');
+// Verify the conversion here, or save this offer and send after checkout.
+$ch = curl_init(${quote(endpoint)});
+curl_setopt_array($ch, [
+    CURLOPT_POST => true, CURLOPT_TIMEOUT => 10, CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+    CURLOPT_POSTFIELDS => json_encode(['author' => '${author}', 'd' => ${quote(d)},
+        'offer_id' => $offer, 'secret' => getenv('${variable}')])
+]);
+curl_exec($ch);
+http_response_code(curl_getinfo($ch, CURLINFO_HTTP_CODE) === 200 ? 204 : 502);`;
     }
-    for ($attempt = 0; $attempt < 3; $attempt++) {
-        $timestamp = time();
-        $bid = '${bidId}';
-        $signature = hash_hmac('sha256', "nostrads-click\\n" . $bid . "\\n" . $offer . "\\n" . $timestamp, hex2bin($secret));
-        $ch = curl_init(${phpQuote(endpoint)});
-        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 5,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-NostrAds-Signature: ' . $signature],
-            CURLOPT_POSTFIELDS => json_encode(['bid_id' => $bid, 'offer_id' => $offer, 'timestamp' => $timestamp])]);
-        curl_exec($ch);
-        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        if ($status === 200) return true;
-        if ($status >= 400 && $status < 500 && $status !== 404 && $status !== 429) return false;
-        if ($attempt < 2) sleep(1);
-    }
-    return false;
-}
-http_response_code(confirmNostrAdsClick_${suffix}($offer) ? 204 : 502);
-?>`;
-
-    const pythonHandler = `@app.post('${websitePath}')
-def nostrads_click_endpoint_${suffix}():
-    if request.headers.get('Origin') != ${origin}:
-        return '', 403
-    if not request.is_json:
-        return '', 415
-    raw = request.stream.read(257)
-    if len(raw) > 256:
-        return '', 413
-    try:
-        body = json.loads(raw)
-    except (ValueError, UnicodeError):
-        return '', 400
-    offer = body.get('offer_id') if isinstance(body, dict) else None
-    if not isinstance(offer, str) or not re.fullmatch(r'[0-9a-f]{64}', offer):
-        return '', 400
-    return '', 204 if confirm_nostrads_click_${suffix}(offer) else 502
-`;
-    if (language === 'python') return `# Flask: register after creating app. Install requests.
-import hashlib, hmac, json, os, re, time
-import requests
-from flask import request
-
-def confirm_nostrads_click_${suffix}(offer):
-    secret = os.environ['${variable}']
-    if not re.fullmatch(r'[0-9a-f]{64}', secret):
-        raise ValueError('Invalid ${variable}')
-    for attempt in range(3):
-        timestamp = int(time.time())
-        bid = '${bidId}'
-        message = f'nostrads-click\\n{bid}\\n{offer}\\n{timestamp}'
-        signature = hmac.new(bytes.fromhex(secret), message.encode(), hashlib.sha256).hexdigest()
-        try:
-            result = requests.post(${JSON.stringify(endpoint)},
-                json={'bid_id': bid, 'offer_id': offer, 'timestamp': timestamp},
-                headers={'X-NostrAds-Signature': signature}, timeout=5, allow_redirects=False)
-            if result.status_code == 200:
-                return True
-            if 400 <= result.status_code < 500 and result.status_code not in (404, 429):
-                return False
-        except requests.RequestException:
-            pass
-        if attempt < 2:
-            time.sleep(1)
-    return False
-
-${pythonHandler}`;
-    if (language !== 'node') throw new Error('Unknown server language');
-    return `// Express. Requires Node.js 20+.
-app.post('${websitePath}', require('express').json({limit: 256}), async (req, res) => {
-    if (req.get('Origin') !== ${origin}) return res.sendStatus(403);
-    if (!req.is('application/json')) return res.sendStatus(415);
-    const offer = req.body?.offer_id;
-    if (typeof offer !== 'string' || !/^[0-9a-f]{64}$/.test(offer)) return res.sendStatus(400);
-    try {
-        return res.sendStatus(await confirmNostrAdsClick_${suffix}(offer) ? 204 : 502);
-    } catch (error) {
-        console.error('NostrAds confirmation unavailable');
-        return res.sendStatus(503);
-    }
-});
-
-async function confirmNostrAdsClick_${suffix}(offer) {
-    const {createHmac} = require('node:crypto');
+    return `app.post('${path}', express.json({limit:'2kb'}), async (req, res) => {
+    const {author, d, offer_id} = req.body || {};
+    if (req.get('Origin') !== ${origin} || author !== '${author}' || d !== ${expected} ||
+        typeof offer_id !== 'string' || !/^[0-9a-f]{64}$/.test(offer_id)) return res.sendStatus(400);
+    // Verify the conversion here, or save this offer and send after checkout.
     const secret = process.env.${variable};
-    if (!/^[0-9a-f]{64}$/.test(secret || '')) throw new Error('Set ${variable} on the server');
-    const bid = '${bidId}';
-    for (let attempt = 0; attempt < 3; attempt++) {
-        const timestamp = Math.floor(Date.now() / 1000);
-        const signature = createHmac('sha256', Buffer.from(secret, 'hex'))
-            .update(\`nostrads-click\\n\${bid}\\n\${offer}\\n\${timestamp}\`).digest('hex');
-        try {
-            const result = await fetch(${JSON.stringify(endpoint)}, {
-                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000),
-                headers: {'Content-Type': 'application/json', 'X-NostrAds-Signature': signature},
-                body: JSON.stringify({bid_id: bid, offer_id: offer, timestamp})
-            });
-            if (result.ok) return true;
-            if (result.status >= 400 && result.status < 500 && result.status !== 404 && result.status !== 429) return false;
-        } catch (_) {}
-        if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 1000));
-    }
-    return false;
-}`;
+    if (!secret) return res.sendStatus(503);
+    try {
+        const response = await fetch(${target}, {
+            method:'POST', redirect:'error', signal:AbortSignal.timeout(10000),
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({author, d, offer_id, secret})
+        });
+        res.sendStatus(response.ok ? 204 : 502);
+    } catch { res.sendStatus(502); }
+});`;
 }
 
-// Each creative owns its own marker, delegate and secret. Only the marker is public.
-export function setupClickConfirmation(view, lifecycle, delegates, existingEvent, savedMarker) {
-    const toggle = view.querySelector('[data-field="click-confirmation"]');
-    const status = view.querySelector('[data-field="click-confirmation-status"]');
+export function setupClickConfirmation(view, lifecycle, delegates, context) {
+    const field = name => view.querySelector('[data-field="' + name + '"]');
+    const toggle = field('click-confirmation');
+    const status = field('click-confirmation-status');
+    const method = field('confirmation-method');
+    const rotate = field('rotate-secret');
+    const hint = field('confirmation-hint');
     const landing = view.querySelector('[name="link"]');
-    let marker = /^[0-9a-f]{64}$/.test(savedMarker || '') ? savedMarker : randomId();
-    let published = existingEvent;
-    let endpoint;
-    let secret;
-
-    function linkWithMarker(link) {
-        const url = new URL(link);
-        url.searchParams.set('nostrads_creative', marker);
-        url.searchParams.set('nostrads_offer', '$OFFER_ID');
-        return url.href.replace('nostrads_offer=%24OFFER_ID', 'nostrads_offer=$OFFER_ID');
-    }
+    const delegate = view.querySelector('[name="delegate"]');
+    const stored = context.stored?.data;
+    const saved = stored?.confirmation ?? context.confirmation;
+    let d = stored?.adId || (['edit','resume','see'].includes(context.mode) && tag(context.event, 'd')) || randomId();
+    let published = context.mode === 'see';
+    let selected = delegate.value.trim();
+    let secret = saved?.secret || randomId();
+    let mode = saved?.mode === 'server' ? 'server' : 'browser';
+    method.value = mode;
 
     function update() {
-        const profile = delegates.getSelectedProfile();
-        const endpoint = confirmationEndpoint(profile);
-        toggle.disabled = Boolean(published) || (!endpoint && !toggle.checked);
+        const endpoint = confirmationEndpoint(delegates.getSelectedProfile());
+        const windowField = view.querySelector('.conversion-window');
+        windowField.hidden = !toggle.checked;
+        windowField.querySelector('input').disabled = published || !toggle.checked;
+        view.querySelector('.confirmation-method').hidden = !toggle.checked || published;
+        toggle.disabled = published || (!endpoint && !toggle.checked);
         status.dataset.state = endpoint ? 'available' : 'unavailable';
-        if (endpoint) {
-            status.textContent = 'Pay for a click after your website confirms the visit. Server setup is required.';
-        } else if (delegates.isChecking()) {
-            status.dataset.state = 'loading';
-            status.textContent = 'Checking the delegate’s website confirmation settings…';
-        } else if (toggle.checked && !published) {
-            status.textContent = 'Choose a delegate with website confirmation or clear this checkbox before publishing.';
-        } else if (profile) {
-            status.textContent = 'Website confirmation is unavailable with this delegate. Select a delegate that offers it.';
-        } else {
-            status.textContent = 'Could not verify website confirmation. Check the delegate key or refresh its profile.';
+        status.textContent = endpoint ? 'Pay only when your website confirms an interaction.'
+            : delegates.isChecking() ? 'Checking the delegate…'
+            : 'Website confirmation is unavailable. Choose a delegate that supports it.';
+        hint.textContent = mode === 'server' ? 'Keep the secret on your server and decide when to confirm.'
+            : 'No backend needed. Anyone who can read the HTML can use this secret.';
+        if (selected !== delegate.value.trim()) {
+            selected = delegate.value.trim();
+            secret = randomId();
         }
     }
-
-    function validate() {
-        if (!toggle.checked) return;
-        const url = confirmationEndpoint(delegates.getSelectedProfile());
-        if (!url) throw new Error('Choose a delegate that supports website click confirmation, or turn it off.');
-        return url;
+    function regenerate() {
+        secret = randomId();
+        update();
+        hint.textContent = 'Save and publish to activate the new secret. Update the integration on your website.';
+        toggle.dispatchEvent(new Event('input',{bubbles:true}));
     }
-
+    rotate.onclick = () => {
+        if (confirm('Generate a new secret? Your old integration will stop working after publication.')) regenerate();
+    };
+    method.onchange = () => {
+        if (!confirm('Switch confirmation method and generate a new secret? Save and publish to apply this change.')) {
+            method.value = mode;
+            return;
+        }
+        mode = method.value;
+        regenerate();
+    };
+    function validate() {
+        const url = new URL(landing.value);
+        if (landing.value.includes('$OFFER_ID') || decodeURIComponent(url.hash).includes('nostrads-bid-')) {
+            throw new Error('Use the original landing URL without tracking fields.');
+        }
+        if (toggle.checked && !confirmationEndpoint(delegates.getSelectedProfile())) {
+            throw new Error('Choose a delegate that supports website confirmation, or turn it off.');
+        }
+    }
+    function snapshot() {
+        return toggle.checked ? {secret,mode} : null;
+    }
+    function info() {
+        return {d, mode, secret, link:landing.value.trim(), endpoint:confirmationEndpoint(delegates.getSelectedProfile())};
+    }
     view.addEventListener('nostrads:delegate-selection', update);
     lifecycle.cleanup.push(() => {
         view.removeEventListener('nostrads:delegate-selection', update);
@@ -262,25 +201,21 @@ export function setupClickConfirmation(view, lifecycle, delegates, existingEvent
     toggle.addEventListener('change', update);
     update();
     return {
-        validate,
-        get marker() { return marker; },
-        duplicate() { marker = randomId(); secret = null; },
+        validate, snapshot, info,
+        get d() { return d; },
+        duplicate() { d = randomId(); secret = randomId(); },
         get enabled() { return toggle.checked; },
         get drafting() { return !published && toggle.checked; },
-        get draftLink() {
-            const url = safeLinkUrl(landing.value.trim());
-            return url && linkWithMarker(url);
-        },
         prepare(data) {
-            endpoint = validate();
-            secret = endpoint ? randomId() : null;
-            data.confirmationSecret = secret;
-            if (endpoint) data.link = linkWithMarker(data.link);
+            validate();
+            data.adId = d;
+            data.confirmationSecret = toggle.checked ? secret : null;
+            data.confirmationMode = mode;
         },
         published(event) {
-            published = event;
-            toggle.disabled = true;
-            return {event, endpoint, secret};
+            published = true;
+            update();
+            return {...info(), event};
         }
     };
 }
@@ -315,11 +250,10 @@ async function copy(element, feedback, message) {
     feedback.textContent = message;
 }
 
-export function setupCampaignConfirmation(form, loadSecret, lookupEndpoint) {
+export function setupCampaignConfirmation(form, author, loadSecret, lookupEndpoint) {
     const field = name => form.querySelector('#' + name);
     const panel = field('confirmation-setup');
     const note = field('confirmation-draft');
-    const browser = field('confirmation-browser');
     const html = field('confirmation-browser-code');
     const copyHtml = field('copy-confirmation-browser');
     const copyStatus = field('confirmation-copy-status');
@@ -328,159 +262,101 @@ export function setupCampaignConfirmation(form, loadSecret, lookupEndpoint) {
     const language = field('confirmation-language');
     const code = field('confirmation-code');
     const password = field('confirmation-secret');
-    const unlock = field('load-confirmation-setup');
     const status = field('confirmation-setup-status');
     const entries = new Map();
     const endpoints = new Map();
     let active = true;
     let loading = false;
     let offline = false;
+    let cards = [];
+    let servers = [];
 
     function renderServer() {
-        const item = entries.get(selected.value);
-        const ready = Boolean(item?.endpoint);
-        const bidId = item?.event.id;
-        field('website-endpoint').textContent = item?.target ?? '';
-        field('delegate-endpoint').textContent = item?.endpoint ?? 'Looking up delegate…';
-        code.textContent = ready ? confirmationSnippet(language.value, item.endpoint, bidId, item.link) : '';
-        code.parentElement.hidden = field('copy-confirmation-code').hidden = !ready;
-        field('confirmation-secret-label').textContent = item ? secretName(bidId) : '';
-        password.value = item?.secret ?? '';
-        password.hidden = field('copy-confirmation-secret').hidden = !password.value;
-        unlock.hidden = Boolean(password.value);
-        unlock.disabled = !item || item.unlocking;
-    }
-
-    async function selectCreative() {
-        const item = entries.get(selected.value);
+        const item = servers.find(item => item.d === selected.value);
+        server.hidden = !item;
+        password.value = item?.secret || '';
+        field('website-endpoint').textContent = item ? serverPath(item.d) : '';
+        field('delegate-endpoint').textContent = item?.endpoint || '';
+        field('confirmation-secret-label').textContent = item ? secretName(item.d) : '';
+        code.textContent = item ? confirmationSnippet(language.value, author, item) : '';
+        field('copy-confirmation-code').hidden = !item;
         status.textContent = '';
-        renderServer();
-        if (!item || item.endpoint) return;
-        const key = item.event.tags?.find(tag => tag[0] === 'D')?.[1];
-        try {
-            if (!key) throw new Error();
-            if (!endpoints.has(key)) endpoints.set(key, lookupEndpoint(key));
-            item.endpoint = await endpoints.get(key);
-            if (!item.endpoint) throw new Error();
-            if (active && entries.get(selected.value) === item) renderServer();
-        } catch (_) {
-            endpoints.delete(key);
-            if (active && entries.get(selected.value) === item) {
-                field('delegate-endpoint').textContent = 'Unavailable';
-                status.textContent = 'Could not load this delegate’s confirmation endpoint. Reopen server setup to retry.';
-            }
-        }
     }
-
-    function add({event, endpoint, secret}) {
-        if (entries.has(event.id)) return;
-        const content = JSON.parse(event.content);
-        if (content.click_confirmation !== true) return;
-        if (!/^[0-9a-f]{64}$/.test(event.id)) throw new Error('Invalid bid ID');
-        const link = content.link;
-        const target = websiteRoute(link, event.id)[1];
-        entries.set(event.id, {event, link, target, endpoint, secret});
-    }
-
-    function updateOptions() {
-        const prior = selected.value;
-        const options = Array.from(entries.values(), ({event, link}, i) => {
-            const title = JSON.parse(event.content).description || 'Creative';
-            return new Option(`${i + 1}. ${title} · ${new URL(link).host} · ${event.id.slice(0, 8)}`, event.id);
-        });
-        selected.replaceChildren(...options);
-        if (entries.has(prior)) selected.value = prior;
-        selected.hidden = field('confirmation-creative-label').hidden = options.length < 2;
-        server.hidden = !options.length;
-        if (server.open) selectCreative();
-        else renderServer();
-    }
-
-    function refresh(cards) {
-        const creatives = Array.from(entries.values(), item => ({bidId:item.event.id, link:item.link}));
-        const drafts = cards.filter(card => card.confirmation.drafting);
-        let missing = 0;
-        for (const draft of drafts) {
-            const link = draft.confirmation.draftLink;
-            if (link) creatives.push({link});
-            else missing++;
-        }
-        panel.hidden = !creatives.length && !missing && !loading;
+    function refresh(next = cards) {
+        cards = next;
+        const drafts = cards.filter(card => card.confirmation.drafting).map(card => card.confirmation.info());
+        const items = [...entries.values(), ...drafts];
+        panel.hidden = !items.length && !loading;
+        field('confirmation-count').textContent = items.length + (items.length === 1 ? ' creative' : ' creatives');
         let script = '';
         let message = '';
-        if (creatives.length) {
+        if (loading || items.some(item => item.pending)) message = 'Loading campaign settings…';
+        else if (items.some(item => item.failed)) message = 'Unable to unlock this campaign. Check your signer and delegate, then reopen it.';
+        else if (items.some(item => !safeLinkUrl(item.link))) message = 'Enter an HTTPS landing page for each creative.';
+        else if (items.length) {
             try {
-                script = browserConfirmationSnippet(creatives);
-            } catch (error) {
-                message = error.message;
-            }
+                script = browserConfirmationSnippet(author, items);
+                if (drafts.length) message = 'You can copy the HTML now. Save and publish to activate your changes.';
+            } catch (error) { message = error.message; }
         }
-        if (loading) message = 'Loading campaign creatives…';
-        else if (missing) message = 'Enter an HTTPS landing page for each creative that requires confirmation.';
-        else if (!message && drafts.length) message = 'You can copy the HTML now. Publish your creatives to finish server setup.';
-        if (offline) message += ' Could not refresh the campaign. Check your saved creatives before installing the script.';
+        if (offline) message += ' Check your relays before installing this script. Some creatives may be missing.';
         note.textContent = message;
         note.hidden = !message;
-        field('confirmation-count').textContent = `${creatives.length} ${creatives.length === 1 ? 'creative' : 'creatives'}`;
-        browser.hidden = !script;
-        copyHtml.disabled = loading || Boolean(missing) || !script;
-        if (html.textContent !== script || copyHtml.disabled) {
+        field('confirmation-browser').hidden = !script;
+        copyHtml.disabled = !script;
+        if (html.textContent !== script) {
             html.textContent = script;
             copyStatus.textContent = '';
         }
+        servers = script ? items.filter(item => item.mode === 'server') : [];
+        const prior = selected.value;
+        selected.replaceChildren(...servers.map(item => new Option(new URL(item.link).host + ' · ' + item.d, item.d)));
+        if (servers.some(item => item.d === prior)) selected.value = prior;
+        selected.hidden = field('confirmation-creative-label').hidden = servers.length < 2;
+        renderServer();
     }
-
-    server.addEventListener('toggle', () => { if (server.open) selectCreative(); });
-    selected.addEventListener('change', selectCreative);
-    language.addEventListener('change', renderServer);
-    unlock.addEventListener('click', async () => {
-        const item = entries.get(selected.value);
-        if (!item || item.unlocking) return;
-        item.unlocking = true;
-        unlock.disabled = true;
-        status.textContent = '';
-        try {
-            const result = await loadSecret(item.event);
-            if (active) item.secret = result.secret;
-        } catch (error) {
-            if (active && entries.get(selected.value) === item) status.textContent = error.message;
-        } finally {
-            item.unlocking = false;
-            if (active) renderServer();
-        }
-    });
-    copyHtml.addEventListener('click', () => copy(html, copyStatus, 'HTML copied.'));
-    field('copy-confirmation-secret').addEventListener('click', () => copy(password, status, 'Secret copied.'));
-    field('copy-confirmation-code').addEventListener('click', () => copy(code, status, 'Server code copied.'));
-
+    function add({event, endpoint, secret, mode}) {
+        if (entries.has(event.id) || event.pubkey !== author) return;
+        const content = JSON.parse(event.content);
+        if (content.interaction_confirmation !== true) return;
+        const item = {d:tag(event,'d'), link:content.link, endpoint, secret, mode};
+        entries.set(event.id,item);
+        if (secret && endpoint) return;
+        const key = tag(event,'D');
+        item.pending = true;
+        if (!endpoints.has(key)) endpoints.set(key, lookupEndpoint(key));
+        Promise.all([loadSecret(event), endpoints.get(key)]).then(([setup, url]) => {
+            if (active && entries.get(event.id) === item) Object.assign(item,setup,{endpoint:url});
+        }).catch(() => { item.failed = true; }).finally(() => {
+            item.pending = false;
+            if (active) refresh();
+        });
+    }
+    selected.onchange = language.onchange = renderServer;
+    copyHtml.onclick = () => copy(html, copyStatus, 'HTML copied.');
+    field('copy-confirmation-secret').onclick = () => copy(password, status, 'Secret copied.');
+    field('copy-confirmation-code').onclick = () => copy(code, status, 'Server code copied.');
     return {
         refresh,
         loading() { loading = true; },
-        exclude(id) { entries.delete(id); updateOptions(); },
-        include(event) {
-            add({event});
-            updateOptions();
-        },
+        exclude(id) { entries.delete(id); },
+        include(event) { add({event}); },
         restore(events, failed) {
             loading = false;
             offline = failed;
-            for (const event of events) {
-                try { add({event}); }
-                catch (_) { offline = true; }
-            }
-            updateOptions();
+            for (const event of events) add({event});
+            refresh();
         },
         publish(setup, replacedId) {
             if (replacedId) entries.delete(replacedId);
             add(setup);
-            updateOptions();
         },
         show() { panel.scrollIntoView({block:'start'}); },
         dispose() {
             active = false;
             entries.clear();
             endpoints.clear();
-            password.value = '';
+            html.textContent = password.value = '';
         }
     };
 }

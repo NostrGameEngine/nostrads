@@ -20,13 +20,13 @@
         </div>
         <p id="confirmation-draft"></p>
         <div id="confirmation-browser" hidden>
-            <p>Paste this script once before <code>&lt;/body&gt;</code> on each landing page. It confirms only the creative that brought the visitor there.</p>
+            <p>Paste this script once before <code>&lt;/body&gt;</code> on each landing page. Browser confirmation exposes the secret to visitors. Use server confirmation for purchases or other verified actions.</p>
             <pre><code id="confirmation-browser-code"></code></pre>
         </div>
         <details id="confirmation-server" hidden>
-            <summary>Required server setup</summary>
-            <p>Install the matching endpoint for each published creative. Keep its confirmation secret on your server.</p>
-            <label id="confirmation-creative-label" for="confirmation-creative">Published creative</label>
+            <summary>Server integration</summary>
+            <p>Keep each secret on your server. Only confirm after you verify the action, such as a completed order.</p>
+            <label id="confirmation-creative-label" for="confirmation-creative">Creative</label>
             <select id="confirmation-creative"></select>
             <dl class="confirmation-routes">
                 <dt>Your server endpoint</dt>
@@ -37,7 +37,7 @@
             <div class="server-settings">
                 <label for="confirmation-secret">Server environment variable</label>
                 <code id="confirmation-secret-label"></code>
-                <button type="button" id="load-confirmation-setup" class="secondary">Unlock server secret</button>
+
                 <input id="confirmation-secret" type="password" readonly autocomplete="off">
                 <button type="button" id="copy-confirmation-secret" class="secondary">Copy secret</button>
                 <label for="confirmation-language">Server language</label>
@@ -55,7 +55,13 @@
     <p id="campaign-action-status" role="status" hidden></p>
     <div id="error" role="alert"></div>
     <div class="editor-actions">
-        <div id="publish-summary" role="status"></div>
+        <div class="publication-status">
+            <div id="publish-summary" role="status"></div>
+            <label id="publication-progress" hidden>
+                <span role="status"></span>
+                <progress></progress>
+            </label>
+        </div>
         <div class="editor-action-buttons">
             <button type="button" class="secondary" id="append-creative" hidden>＋ Add creative</button>
             <button type="button" class="secondary" id="save-campaign" hidden>Save</button>
@@ -92,11 +98,11 @@
                             maxlength="2048"
                             required
                         ></textarea>
-                        <label for="link"><span>Landing page</span><small>Where people go when they click your ad.</small></label>
+                        <label for="link"><span>Landing page</span><small>Where people go when they open your ad.</small></label>
                         <input type="url" name="link" placeholder="https://example.com" required />
                         <label for="bid"
-                            ><span>Bid per click (sats)</span
-                            ><small>The amount you offer for each click.</small></label
+                            ><span>Bid per interaction (sats)</span
+                            ><small>The amount you offer for each interaction.</small></label
                         >
                         <input type="number" cnvTo="sats" name="bid" min="0.001" step="0.001" placeholder="50" required />
                         <label for="expire_at"><span>End date</span><small data-field="expiry-hint"></small></label>
@@ -259,12 +265,27 @@
                         <p data-field="delegate-trust-warning" class="wallet-warning" hidden>This delegate is not verified by NostrAds. It receives your NWC connection and can spend its allowance or fail to pay publishers. Only choose a provider you trust.</p>
                         <div class="click-confirmation-option">
                             <label for="click-confirmation">
-                                <input type="checkbox" data-field="click-confirmation" name="clickConfirmation" alias="click_confirmation"
+                                <input type="checkbox" data-field="click-confirmation" name="clickConfirmation" alias="interaction_confirmation"
                                     aria-describedby="click-confirmation-status" disabled>
                                 <span>Require website confirmation</span>
                             </label>
                             <p data-field="click-confirmation-status" role="status">Select a delegate to check availability.</p>
                         </div>
+                        <div class="confirmation-method" hidden>
+                            <label>Confirmation method
+                                <select data-field="confirmation-method">
+                                    <option value="browser">Browser · on arrival</option>
+                                    <option value="server">Server · after verification</option>
+                                </select>
+                            </label>
+                            <button type="button" class="secondary" data-field="rotate-secret">Regenerate secret</button>
+                            <small data-field="confirmation-hint"></small>
+                        </div>
+                        <label class="conversion-window" for="conversionDays" hidden>
+                            <span>Conversion window (days)</span>
+                            <input name="conversionDays" alias="conversion_days" type="number" min="1" max="30" step="1" value="7" required>
+                            <small>Your website can confirm an interaction, such as a visit or purchase, within this period. The window ends when the creative expires.</small>
+                        </label>
                         <button type="button" class="refresh-delegate text-button" data-field="refresh-delegate" hidden>Refresh delegate profile</button>
                     </div>
                 </section>

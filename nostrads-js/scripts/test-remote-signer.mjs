@@ -158,7 +158,7 @@ try {
                 payload: 'A test creative',
                 size: '480x60',
                 link: 'https://example.com',
-                actionType: 'click',
+                actionType: 'interaction',
                 context: null,
                 callToAction: 'Open',
                 category: [],

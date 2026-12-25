@@ -46,14 +46,20 @@ function renderEvent(
 ) {
     const content = JSON.parse(bid.content);
     let link = content.link;
-    if (typeof link === 'string' && link.includes('$OFFER_ID') && !options.noLink) {
-        if (!/^[0-9a-f]{64}$/.test(options.offerId || '')) {
-            errorCallback('Missing accepted offer for this ad');
+    const tags = bid.tags || [];
+    if (!options.noLink) {
+        const d = tags.find(tag => tag[0] === 'd')?.[1];
+        const id = /^[0-9a-f]{64}$/;
+        if (!id.test(options.offerId || '') || !id.test(bid.pubkey || '') || typeof d !== 'string' ||
+            !d.trim() || d.length > 256 || !safeLinkUrl(link) || link.includes('$OFFER_ID') ||
+            /(?:^|&)nostrads-bid-/.test(new URL(link).hash.slice(1))) {
+            errorCallback('Missing accepted offer or invalid creative');
             return [];
         }
-        link = link.replaceAll('$OFFER_ID', options.offerId);
+        const separator = link.includes('#') ? (link.endsWith('#') ? '' : '&') : '#';
+        link += separator + 'nostrads-bid-author=' + bid.pubkey + '&nostrads-bid-d=' +
+            encodeURIComponent(d) + '&nostrads-bid-offer=' + options.offerId;
     }
-    const tags = bid.tags || [];
     const mimeType = tags.find(tag => tag[0] === 'm')?.[1];
     // Only the worker can resolve a signed image to a trusted download origin.
     const payload = mimeType?.startsWith("image/") ? options.imageUrl : content.payload;
@@ -115,7 +121,7 @@ function render(
         rendered = true;
     };
 
-    if (actionType !== "click") {
+    if (actionType !== "interaction") {
         errorCallback("Unsupported ad action");
         return disposer;
     }
@@ -221,7 +227,7 @@ function render(
             e.stopPropagation();
             // Best-effort browser hygiene, not remote proof of human activity.
             if (!active || !rendered || !e.isTrusted) return;
-            if (actionType === "click") {
+            if (actionType === "interaction") {
                 reportSuccess();
             }
             window.open(safeLink, '_blank', 'noopener,noreferrer');

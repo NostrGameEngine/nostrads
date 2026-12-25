@@ -84,7 +84,14 @@ task browserPublicationTest(type: Exec) {
     commandLine 'bash', 'scripts/test-browser-renderer.sh', 'publication'
 }
 
+task rankingTest(type: Exec) {
+    group = 'verification'
+    description = 'Checks the JavaScript ranking reference against the protocol examples'
+    commandLine 'node', '--test', 'scripts/test-ranking.mjs'
+}
+
 task browserSiteTest(type: Exec) {
+    dependsOn rankingTest
     dependsOn packJsClient
     mustRunAfter browserPublicationTest
     group = 'verification'

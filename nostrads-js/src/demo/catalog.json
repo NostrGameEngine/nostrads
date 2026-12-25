@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "fictional": true,
+  "bidDifficulty": 16,
   "advertiser": "acead4d46d9a8d6ebf5c5378ee597ee455cdffdbd76677c2beebd3ab843ab6a4",
   "appKey": "npub13rugy09zg5pssxtjfvgkhjjzkx8swpvwr7e2gymnr2jp2ltveeqs88pjk4",
   "relays": [
