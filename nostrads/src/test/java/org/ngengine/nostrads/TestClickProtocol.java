@@ -71,7 +71,7 @@ public class TestClickProtocol {
                 3600
             )
         );
-        if (confirmation != null) content.put("click_confirmation", confirmation);
+        if (confirmation != null) content.put("interaction_confirmation", confirmation);
         if (routingFee != null) content.put("max_routing_fee_msats", routingFee);
         return new AdBidEvent(
             new AdTaxonomy(),
@@ -95,17 +95,17 @@ public class TestClickProtocol {
 
     @Test
     public void validatesCampaignRoutingFee() throws Exception {
-        assertNull(bid("click", null, "https://example.com/").getMaxRoutingFeeMsats());
-        assertEquals(Long.valueOf(0), bid("click", null, "https://example.com/", 0).getMaxRoutingFeeMsats());
-        assertEquals(Long.valueOf(10000), bid("click", null, "https://example.com/", 10000).getMaxRoutingFeeMsats());
+        assertNull(bid("interaction", null, "https://example.com/").getMaxRoutingFeeMsats());
+        assertEquals(Long.valueOf(0), bid("interaction", null, "https://example.com/", 0).getMaxRoutingFeeMsats());
+        assertEquals(Long.valueOf(10000), bid("interaction", null, "https://example.com/", 10000).getMaxRoutingFeeMsats());
         for (Object invalid : new Object[] { -1, 1.5, "10000", 9007199254740992L }) {
-            assertFalse(bid("click", null, "https://example.com/", invalid).isValid());
+            assertFalse(bid("interaction", null, "https://example.com/", invalid).isValid());
         }
     }
 
     @Test
     public void acceptsOnlyClickCampaigns() throws Exception {
-        AdBidEvent click = bid("click", null, "https://example.com/?existing=1#section");
+        AdBidEvent click = bid("interaction", null, "https://example.com/?existing=1#section");
         click.checkValid();
         assertTrue(new AdBidFilter().matches(click));
         for (String legacy : new String[] { "link", "action", "view", "attention", "CLICK" }) {
@@ -116,13 +116,14 @@ public class TestClickProtocol {
     }
 
     @Test
-    public void confirmedClickRequiresPublicSettingAndOfferTracking() throws Exception {
-        AdBidEvent confirmed = bid("click", true, "https://example.com/landing?existing=1&nostrads_offer=$OFFER_ID#section");
+    public void landingPageDoesNotRequireATemplate() throws Exception {
+        AdBidEvent confirmed = bid("interaction", true, "https://example.com/landing?existing=1#section");
         confirmed.checkValid();
         assertTrue(confirmed.requiresClickConfirmation());
-        assertFalse(bid("click", true, "https://example.com/landing").isValid());
-        assertFalse(bid("click", "true", "https://example.com/landing?nostrads_offer=$OFFER_ID").isValid());
-        assertFalse(bid("click", true, "https://example.com/?nostrads_offer=$OFFER_ID&nostrads_offer=$OFFER_ID").isValid());
+        assertTrue(bid("interaction", true, "https://example.com/landing").isValid());
+        assertFalse(bid("interaction", "true", "https://example.com/landing").isValid());
+        assertFalse(bid("interaction", true, "https://example.com/#nostrads-bid-d=spoof").isValid());
+        assertFalse(bid("interaction", true, "https://example.com/?nostrads_offer=$OFFER_ID").isValid());
     }
 
     @Test

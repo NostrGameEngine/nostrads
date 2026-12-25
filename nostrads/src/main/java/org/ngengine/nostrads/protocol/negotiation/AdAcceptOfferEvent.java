@@ -34,14 +34,21 @@ package org.ngengine.nostrads.protocol.negotiation;
 import java.util.Map;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.signer.NostrSigner;
+import org.ngengine.platform.NGEUtils;
 
-public class AdAcceptOfferEvent extends AdPowNegotiationEvent {
+public class AdAcceptOfferEvent extends AdNegotiationEvent {
 
     public AdAcceptOfferEvent(NostrSigner signer, SignedNostrEvent event, AdOfferEvent offer, Map<String, Object> content) {
         super(event, offer, content);
     }
 
-    public static class AdAcceptOfferBuilder extends AdPowNegotiationEvent.PowBuilder<AdAcceptOfferEvent> {
+    /** NIP-13 work required on this offer's payment request. */
+    public int getRequestedDifficultyToRespond() {
+        Object difficulty = getData("difficulty", false);
+        return difficulty == null ? 0 : NGEUtils.safeInt(difficulty);
+    }
+
+    public static class AdAcceptOfferBuilder extends AdNegotiationEvent.Builder<AdAcceptOfferEvent> {
 
         private static final Factory<AdAcceptOfferEvent> cstr = new Factory<AdAcceptOfferEvent>() {
             @Override
@@ -54,6 +61,12 @@ public class AdAcceptOfferEvent extends AdPowNegotiationEvent {
                 return new AdAcceptOfferEvent(signer, event, offer, content);
             }
         };
+
+        public AdAcceptOfferBuilder requestDifficulty(int difficulty) {
+            if (difficulty < 0) throw new IllegalArgumentException("Negative payment difficulty");
+            content.put("difficulty", difficulty);
+            return this;
+        }
 
         public AdAcceptOfferBuilder() {
             super(cstr, "accept_offer");

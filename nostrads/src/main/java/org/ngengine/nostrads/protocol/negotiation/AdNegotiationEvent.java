@@ -119,8 +119,12 @@ public abstract class AdNegotiationEvent extends AdEvent {
             return this;
         }
 
+        protected AsyncTask<SignedNostrEvent> sign(NostrSigner signer) {
+            return signer.sign(event);
+        }
+
         public AsyncTask<T> build(NostrSigner signer, SignedNostrEvent negotiationTarget) {
-            this.event.withTag("d", negotiationTarget.getId());
+            this.event.replaceTag("d", negotiationTarget.getId());
 
             return signer
                 .getPublicKey()
@@ -139,12 +143,12 @@ public abstract class AdNegotiationEvent extends AdEvent {
                         throw new IllegalArgumentException("Negotiation target must be an offer or bidding event");
                     }
 
-                    this.event.withTag("p", counterparty.asHex());
+                    this.event.replaceTag("p", counterparty.asHex());
                     return signer
                         .encrypt(NGEPlatform.get().toJSON(content), counterparty)
                         .compose(encrypted -> {
                             event.withContent(encrypted);
-                            return signer.sign(event);
+                            return sign(signer);
                         })
                         .then(signed -> {
                             return this.factory.create(

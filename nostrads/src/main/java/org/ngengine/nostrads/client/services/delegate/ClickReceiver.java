@@ -12,6 +12,7 @@ import org.ngengine.platform.AsyncTask;
 
 /** Both implementations authorize a confirmation against the original signed bid and accepted offer. */
 public interface ClickReceiver {
+    String confirmationRevision(String author, String creative, String offerId) throws Exception;
     AsyncTask<String> getClickConfirmationSecret(String bidId, String offerId);
     void confirmClick(String bidId, String offerId) throws Exception;
 }

@@ -37,7 +37,7 @@ import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostr4j.signer.NostrSigner;
 import org.ngengine.platform.NGEUtils;
 
-public class AdOfferEvent extends AdPowNegotiationEvent {
+public class AdOfferEvent extends AdNegotiationEvent {
 
     public AdOfferEvent(NostrSigner signer, SignedNostrEvent event, Map<String, Object> content) {
         super(event, null, content);
@@ -58,7 +58,7 @@ public class AdOfferEvent extends AdPowNegotiationEvent {
         getAppPubkey();
     }
 
-    public static class OfferBuilder extends AdPowNegotiationEvent.PowBuilder<AdOfferEvent> {
+    public static class OfferBuilder extends AdNegotiationEvent.Builder<AdOfferEvent> {
 
         private static final Factory<AdOfferEvent> cstr = new Factory<AdOfferEvent>() {
             @Override

@@ -80,7 +80,7 @@ public abstract class AbstractAdService implements Closeable {
 
     private static final Logger logger = Logger.getLogger(AbstractAdService.class.getName());
     private final NostrSigner signer;
-    private int maxDiff = 32;
+    private int maxDiff = 12;
     private final NostrPool pool;
     private final AdTaxonomy taxonomy;
     protected final AsyncExecutor executor;
@@ -599,7 +599,7 @@ public abstract class AbstractAdService implements Closeable {
 
     /**
      * Set maximum difficulty for POW events before the client will refuse to process them.
-     * Default is 32.
+     * Default is 12.
      * @param maxDiff
      */
     public void setMaxDiff(int maxDiff) {
@@ -624,8 +624,15 @@ public abstract class AbstractAdService implements Closeable {
                             )
                         ) {
                             logger.fine("Negotiation timeouted: " + negotiation.getBidEvent().getId());
-                            // bail the negotiation for timeout
-                            negotiation.bail(AdBailEvent.Reason.EXPIRED).await();
+                            // A published click must reach its deadline without being withdrawn by a local timer.
+                            if (
+                                negotiation instanceof OffererNegotiationHandler &&
+                                ((OffererNegotiationHandler) negotiation).hasRequestedPayment()
+                            ) {
+                                negotiation.close();
+                            } else {
+                                negotiation.bail(AdBailEvent.Reason.EXPIRED).await();
+                            }
                         }
                         if (negotiation.isClosed()) {
                             forget(negotiation);

@@ -49,7 +49,7 @@ public class AdBidFilter extends NostrFilter {
     public AdBidFilter() {
         super();
         withKind(AdBidEvent.KIND);
-        withTag("k", "click");
+        withTag("k", "interaction");
     }
 
     /**

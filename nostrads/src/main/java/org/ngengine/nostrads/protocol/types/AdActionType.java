@@ -35,7 +35,7 @@ package org.ngengine.nostrads.protocol.types;
  * Enum for supported action types
  */
 public enum AdActionType {
-    CLICK("click");
+    INTERACTION("interaction");
 
     private final String value;
 

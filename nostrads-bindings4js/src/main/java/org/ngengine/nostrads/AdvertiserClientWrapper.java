@@ -48,11 +48,12 @@ import org.ngengine.nostr4j.event.UnsignedNostrEvent;
 import org.ngengine.nostr4j.keypair.NostrPublicKey;
 import org.ngengine.nostr4j.pool.fetchpolicy.NostrWaitForEventFetchPolicy;
 import org.ngengine.nostr4j.proto.NostrMessageAck;
+import org.ngengine.nostr4j.signer.NostrSigner;
 import org.ngengine.nostr4j.utils.UniqueId;
 import org.ngengine.nostrads.client.AdNetwork;
 import org.ngengine.nostrads.client.advertiser.AdvertiserClient;
 import org.ngengine.nostrads.protocol.AdBidEvent;
-import org.ngengine.nostrads.protocol.AdBidFilter;
+import org.ngengine.nostrads.protocol.AdProfileMetadata;
 import org.ngengine.nostrads.protocol.types.AdActionType;
 import org.ngengine.nostrads.protocol.types.AdMimeType;
 import org.ngengine.nostrads.protocol.types.AdSize;
@@ -68,6 +69,7 @@ import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.teavm.TeaVMJsConverter;
 import org.teavm.jso.JSExport;
+import org.teavm.jso.JSFunctor;
 import org.teavm.jso.JSObject;
 import org.teavm.jso.typedarrays.Int8Array;
 
@@ -128,8 +130,65 @@ public class AdvertiserClientWrapper extends NostrAds {
         });
     }
 
+    @JSFunctor
+    public interface BidWork extends JSObject {
+        void find(String json, int bits, PublicKeyCallback callback);
+    }
+
+    private AdvertiserClient publisher(BidInputObject bid, BidWork work) {
+        double bits = bid.getBidDifficulty();
+        double days = bid.getConversionDays();
+        if (Double.isNaN(bits)) bits = AdProfileMetadata.DEFAULT_BID_DIFFICULTY;
+        if (Double.isNaN(days)) days = AdBidEvent.DEFAULT_CONVERSION_DAYS;
+        if (bits != (int) bits || days != (int) days) throw new IllegalArgumentException("Expected whole numbers");
+        return new AdvertiserClient(pool, signer, taxonomy, (int) bits, (int) days) {
+            @Override
+            protected AdBidEvent.BidBuilder newBuilder(String id) {
+                return new AdBidEvent.BidBuilder(taxonomy, id) {
+                    @Override
+                    protected AsyncTask<SignedNostrEvent> sign(NostrSigner source, UnsignedNostrEvent event, int target) {
+                        return source
+                            .getPublicKey()
+                            .compose(key -> {
+                                if (event.getCreatedAt() == null) event.createdAt(Instant.now());
+                                String json = NGEPlatform
+                                    .get()
+                                    .toJSON(
+                                        List.of(
+                                            0,
+                                            key.asHex(),
+                                            event.getCreatedAt().getEpochSecond(),
+                                            event.getKind(),
+                                            event.getTagRows(),
+                                            event.getContent()
+                                        )
+                                    );
+                                return NGEPlatform
+                                    .get()
+                                    .<String>wrapPromise((resolve, reject) ->
+                                        work.find(
+                                            json,
+                                            target,
+                                            (nonce, error) -> {
+                                                if (error != null) reject.accept(
+                                                    new IllegalStateException(error)
+                                                ); else resolve.accept(nonce);
+                                            }
+                                        )
+                                    );
+                            })
+                            .compose(nonce -> {
+                                event.replaceTag("nonce", nonce, Integer.toString(target));
+                                return source.sign(event);
+                            });
+                    }
+                };
+            }
+        };
+    }
+
     @JSExport
-    public void publishNewBid(BidInputObject bid, BidCallback callback) throws Exception {
+    public void publishNewBid(BidInputObject bid, BidWork work, BidCallback callback) throws Exception {
         ctx.run(() -> {
             try {
                 init();
@@ -218,10 +277,11 @@ public class AdvertiserClientWrapper extends NostrAds {
                         "Invalid confirmation secret"
                     );
                     delegatePayload.put("confirmationSecret", confirmationSecret);
+                    delegatePayload.put("confirmationMode", "server".equals(bid.getConfirmationMode()) ? "server" : "browser");
                 }
 
                 // Call client
-                advClient
+                publisher(bid, work)
                     .newBid(
                         bid.getAdId(),
                         description,
@@ -235,7 +295,7 @@ public class AdvertiserClientWrapper extends NostrAds {
                         sizeEnum,
                         link,
                         callToAction,
-                        AdActionType.CLICK,
+                        AdActionType.INTERACTION,
                         bidMsats,
                         holdTimeDuration,
                         delegatePublicKey,
@@ -315,12 +375,22 @@ public class AdvertiserClientWrapper extends NostrAds {
         ctx.run(() -> {
             try {
                 AdBidEvent bid = ownedBid(eventJson);
-                if (!bid.requiresClickConfirmation()) throw new IllegalArgumentException("Click confirmation is disabled");
-                String secret = (String) readDelegateSettings(bid).get("confirmationSecret");
+                Map<String, Object> settings = readDelegateSettings(bid);
+                String secret = (String) settings.get("confirmationSecret");
                 if (secret == null || !secret.matches("[0-9a-f]{64}")) throw new IllegalArgumentException(
                     "Invalid confirmation secret"
                 );
-                callback.accept(TeaVMJsConverter.toJSObject(Map.of("secret", secret)), null);
+                callback.accept(
+                    TeaVMJsConverter.toJSObject(
+                        Map.of(
+                            "secret",
+                            secret,
+                            "mode",
+                            "server".equals(settings.get("confirmationMode")) ? "server" : "browser"
+                        )
+                    ),
+                    null
+                );
             } catch (Exception error) {
                 callback.accept(null, "Could not decrypt setup code. Log in as the campaign owner and try again.");
             }
@@ -508,7 +578,13 @@ public class AdvertiserClientWrapper extends NostrAds {
             try {
                 init();
                 NostrPublicKey owner = signer.getPublicKey().await();
-                listOwnedEvents(owner, new AdBidFilter().withAuthor(owner), AdBidEvent.KIND, onEvent, callback);
+                listOwnedEvents(
+                    owner,
+                    new NostrFilter().withKind(AdBidEvent.KIND).withAuthor(owner),
+                    AdBidEvent.KIND,
+                    onEvent,
+                    callback
+                );
             } catch (Exception error) {
                 callback.accept(null, "Could not load bids.");
             }

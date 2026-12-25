@@ -31,6 +31,7 @@
 
 package org.ngengine.nostrads;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
@@ -45,6 +46,7 @@ import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.types.AdAspectRatio;
 import org.ngengine.nostrads.protocol.types.AdMimeType;
 import org.ngengine.nostrads.protocol.types.AdPriceSlot;
+import org.ngengine.nostrads.types.AdShowCallback;
 import org.ngengine.nostrads.types.InvalidateOfferCallback;
 import org.ngengine.nostrads.types.OnShowFunction;
 import org.ngengine.platform.AsyncTask;
@@ -52,6 +54,7 @@ import org.ngengine.platform.NGEPlatform;
 import org.ngengine.platform.VStore;
 import org.ngengine.platform.teavm.TeaVMJsConverter;
 import org.teavm.jso.JSExport;
+import org.teavm.jso.JSFunctor;
 import org.teavm.jso.JSObject;
 import org.teavm.jso.core.JSFunction;
 import org.teavm.jso.core.JSString;
@@ -62,6 +65,18 @@ public class DisplayClientWrapper extends NostrAds {
         DisplayClientWrapper.class.getName()
     );
     private AdsDisplayClient displayClient;
+
+    @JSFunctor
+    public interface Acquired extends JSObject {
+        void accept(AdShowCallback release);
+    }
+
+    @JSFunctor
+    public interface RankingLock extends JSObject {
+        void acquire(Acquired acquired);
+    }
+
+    private final RankingLock rankingLock;
     private PenaltyStorage penaltyStore;
     private final String[] relays;
     private final String auth;
@@ -74,10 +89,12 @@ public class DisplayClientWrapper extends NostrAds {
         String[] relays,
         String auth,
         InvalidateOfferCallback invalidateOffer,
-        String[] allowedImageOrigins
+        String[] allowedImageOrigins,
+        RankingLock rankingLock
     ) throws Exception {
         this.imageOrigins =
             new ImageOrigins(allowedImageOrigins == null ? ImageOrigins.DEFAULTS : Arrays.asList(allowedImageOrigins));
+        this.rankingLock = rankingLock;
         this.relays = relays;
         this.auth = auth;
         this.invalidateOffer = invalidateOffer;
@@ -92,7 +109,17 @@ public class DisplayClientWrapper extends NostrAds {
     protected void init() {
         if (!super.init(relays, auth)) return;
         VStore v = NGEPlatform.get().getDataStore("nostrads", "penaltyStore");
-        penaltyStore = new PenaltyStorage(v);
+        penaltyStore =
+            new PenaltyStorage(
+                v,
+                () -> Instant.now().getEpochSecond(),
+                () ->
+                    NGEPlatform
+                        .get()
+                        .<Runnable>wrapPromise((resolve, reject) ->
+                            rankingLock.acquire(release -> resolve.accept(release::accept))
+                        )
+            );
         displayClient =
             new AdsDisplayClient(
                 pool,

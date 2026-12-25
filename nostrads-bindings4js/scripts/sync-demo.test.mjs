@@ -21,7 +21,7 @@ const bytes = new TextEncoder().encode('isolated demo image fixture');
 const digest = Buffer.from(sha256(bytes)).toString('hex');
 const imageUrl = `https://images.example/${digest}.png`;
 
-function fixture({ age = 0, remaining = tenYears, missing = [] } = {}) {
+function fixture({ action = 'interaction', age = 0, remaining = tenYears, missing = [] } = {}) {
     const catalog = {
         advertiser, delegate: 'b'.repeat(64), relays: ['wss://relay-a.example', 'wss://relay-b.example'],
         imageOrigins: ['https://images.example'], uploadEndpoints: ['https://images.example'],
@@ -29,7 +29,7 @@ function fixture({ age = 0, remaining = tenYears, missing = [] } = {}) {
     };
     const event = signEvent({
         created_at: now - age, kind: 30100,
-        tags: [['d', 'stable-demo-campaign'], ['k', 'click'], ['s', '256x512'], ['m', 'image/png'], ['expiration', String(now + remaining)],
+        tags: [['d', 'stable-demo-campaign'], ['k', action], ['s', '256x512'], ['m', 'image/png'], ['expiration', String(now + remaining)],
             ['D', catalog.delegate, 'already-encrypted-wallet-configuration']],
         content: JSON.stringify({ max_payouts: 3, call_to_action: 'Open', link: 'https://example.com',
             description: 'Demo', bid: 1000, hold_time: 900, payload: imageUrl,
@@ -97,6 +97,29 @@ test('healthy campaigns are unchanged on repeated builds, including --check', as
     }
     assert.equal(f.writes.length, 0);
     assert.equal(f.closed.length, 4);
+});
+
+test('legacy bids renew with the same address and the new action even when the work requirement is unchanged', async () => {
+    const f = fixture({action:'click'});
+    const report = await synchronizeDemo(f.options);
+    assert.equal(report.renewed,1);
+    const event = f.writes[0].event;
+    assert.equal(event.tags.find(t => t[0] === 'k')[1], 'interaction');
+    assert.deepEqual(event.tags.find(t => t[0] === 'd'), f.event.tags.find(t => t[0] === 'd'));
+    assert.equal((await synchronizeDemo({...f.options,now:now+2,checkOnly:true})).unchanged,1);
+});
+
+test('a higher delegate minimum renews the bid once and preserves its encrypted payload', async () => {
+    const f = fixture();
+    f.options.catalog.bidDifficulty = 8;
+    const first = await synchronizeDemo(f.options);
+    assert.equal(first.renewed, 1);
+    const signed = f.writes[0].event;
+    assert.equal(signed.tags.filter(t => t[0] === 'nonce').length, 1);
+    assert(signed.id.startsWith('00'));
+    assert.deepEqual(signed.tags.find(t => t[0] === 'D'), f.event.tags.find(t => t[0] === 'D'));
+    const next = await synchronizeDemo({...f.options, now: f.options.now + 2, checkOnly: true});
+    assert.equal(next.unchanged, 1);
 });
 
 test('one wiped relay receives the original signed campaign, then subsequent builds do nothing', async () => {

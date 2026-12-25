@@ -34,8 +34,9 @@ package org.ngengine.nostrads.protocol.negotiation;
 import java.util.Map;
 import org.ngengine.nostr4j.event.SignedNostrEvent;
 import org.ngengine.nostr4j.signer.NostrSigner;
+import org.ngengine.platform.AsyncTask;
 
-public class AdPaymentRequestEvent extends AdPowNegotiationEvent {
+public class AdPaymentRequestEvent extends AdNegotiationEvent {
 
     public AdPaymentRequestEvent(NostrSigner signer, SignedNostrEvent event, AdOfferEvent offer, Map<String, Object> content) {
         super(event, offer, content);
@@ -50,7 +51,7 @@ public class AdPaymentRequestEvent extends AdPowNegotiationEvent {
         }
     }
 
-    public static class PaymentRequestBuilder extends AdPowNegotiationEvent.PowBuilder<AdPaymentRequestEvent> {
+    public static class PaymentRequestBuilder extends AdNegotiationEvent.Builder<AdPaymentRequestEvent> {
 
         private static final Factory<AdPaymentRequestEvent> cstr = new Factory<AdPaymentRequestEvent>() {
             @Override
@@ -63,6 +64,19 @@ public class AdPaymentRequestEvent extends AdPowNegotiationEvent {
                 return new AdPaymentRequestEvent(signer, event, offer, content);
             }
         };
+
+        private int difficulty;
+
+        public AsyncTask<AdPaymentRequestEvent> build(NostrSigner signer, AdOfferEvent offer, int difficulty) {
+            if (difficulty < 0) throw new IllegalArgumentException("Negative payment difficulty");
+            this.difficulty = difficulty;
+            return build(signer, offer);
+        }
+
+        @Override
+        protected AsyncTask<SignedNostrEvent> sign(NostrSigner signer) {
+            return difficulty == 0 ? super.sign(signer) : signer.powSign(event, difficulty);
+        }
 
         public PaymentRequestBuilder() {
             super(cstr, "payment_request");

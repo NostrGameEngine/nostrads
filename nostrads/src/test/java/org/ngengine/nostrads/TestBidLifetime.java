@@ -50,7 +50,7 @@ public class TestBidLifetime {
         UnsignedNostrEvent event = new UnsignedNostrEvent()
             .withKind(30100)
             .withTag("d", "lifetime-test")
-            .withTag("k", "click")
+            .withTag("k", "interaction")
             .withTag("m", "text/plain")
             .withTag("D", signer.getPublicKey().await().asHex())
             .withTag("f", "BTC1_000")

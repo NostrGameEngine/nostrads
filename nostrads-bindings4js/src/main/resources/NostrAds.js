@@ -1,3 +1,4 @@
+import {bidNonce} from './bid-work.mjs';
 import * as _Binds from './nostr-ads.js';
 
 const { AdvertiserClientWrapper, DisplayClientWrapper, generatePrivateKey, getPublicKey, publicKeyToBech32 } = _Binds;
@@ -15,9 +16,15 @@ const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
     );
     return {
         close: () => ads.close(),
-        publish: async (bid) => {
+        publish: async (bid, progress) => {
+            const work = (json, bits, done) => {
+                bidNonce(JSON.parse(json), bits, progress).then(
+                    nonce => done(nonce, null),
+                    error => done(null, error.message)
+                );
+            };
             return new Promise((resolve, reject) => {
-                ads.publishNewBid(bid, (ev, error) => {
+                ads.publishNewBid(bid, work, (ev, error) => {
                     if (!error) {
                         resolve(ev);
                     } else {
@@ -87,12 +94,26 @@ const newAdvertiserClient = function (relays, auth, blossomEndpoints) {
 
 
 
+// All display workers sharing this storage partition use the same lock.
+// In contexts without Web Locks, persistence remains best effort.
+function lockRanking(acquired) {
+    const fallback = () => acquired(() => {});
+    try {
+        const locks = globalThis.navigator?.locks;
+        if (!locks) return fallback();
+        locks.request('nostrads-ranking', () => new Promise(release => acquired(() => release())))
+            .catch(fallback);
+    } catch {
+        fallback();
+    }
+}
+
 const newDisplayClient = function (relays, auth, onInvalidatedAd, allowedImageOrigins = null) {
     if (allowedImageOrigins !== null && (!Array.isArray(allowedImageOrigins) ||
         !allowedImageOrigins.every(origin => typeof origin === 'string'))) {
         throw new TypeError('Expected an array of HTTPS image origins');
     }
-    const ads = new DisplayClientWrapper(relays ?? _Binds.defaultRelays(), auth, onInvalidatedAd, allowedImageOrigins);
+    const ads = new DisplayClientWrapper(relays ?? _Binds.defaultRelays(), auth, onInvalidatedAd, allowedImageOrigins, lockRanking);
 
     return {
         close: () => ads.close(),

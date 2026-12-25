@@ -35,5 +35,6 @@ import org.ngengine.nostrads.client.negotiation.NegotiationHandler;
 import org.ngengine.nostrads.protocol.negotiation.AdOfferEvent;
 
 public interface CompletedCallback {
+    /** Success means that the request was delivered to a relay. Settlement may happen days later. */
     public void accept(NegotiationHandler neg, AdOfferEvent offer, boolean success, String message);
 }

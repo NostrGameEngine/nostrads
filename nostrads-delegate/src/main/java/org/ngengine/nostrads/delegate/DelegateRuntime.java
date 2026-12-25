@@ -37,6 +37,7 @@ public final class DelegateRuntime implements AutoCloseable {
     private final Negotiations protocol;
     private final Payments payments;
     private final DelegateAnnouncementService announcements;
+    private final PerformancePublisher performance;
     private final Recovery recovery;
     private final VerifiedNostrPool pool = new VerifiedNostrPool();
     private final ClickConfirmationApi http;
@@ -89,6 +90,7 @@ public final class DelegateRuntime implements AutoCloseable {
             );
         recovery = new Recovery(bids, protocol, owner, pool);
         announcements = new DelegateAnnouncementService(out, signer, config);
+        performance = new PerformancePublisher(out, signer);
         http =
             config.containsKey("confirmationUrl")
                 ? new ClickConfirmationApi(
@@ -319,6 +321,15 @@ public final class DelegateRuntime implements AutoCloseable {
         timer.scheduleWithFixedDelay(() -> safe(() -> profiles.follow(payments::invalidate)), 5, 10, TimeUnit.SECONDS);
         timer.scheduleWithFixedDelay(() -> safe(this::sync), 1, 15, TimeUnit.SECONDS);
         timer.scheduleWithFixedDelay(() -> safe(this::drain), 0, 40, TimeUnit.MILLISECONDS);
+        timer.scheduleWithFixedDelay(
+            () ->
+                safe(() -> {
+                    if (ready && !lowDisk) performance.tick();
+                }),
+            10,
+            30,
+            TimeUnit.SECONDS
+        );
         timer.scheduleWithFixedDelay(() -> safe(this::settle), 0, 150, TimeUnit.MILLISECONDS);
         if (settings.metrics()) timer.scheduleWithFixedDelay(() -> safe(this::stats), 10, 30, TimeUnit.SECONDS);
         stopped.await();

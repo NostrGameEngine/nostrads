@@ -100,9 +100,20 @@ public final class ClickConfirmationStore implements AutoCloseable {
         boolean confirmationRequired,
         String payoutAddress
     ) {
+        return accept(bidId, offer, deadline, confirmationRequired, payoutAddress, 0);
+    }
+
+    public AsyncTask<Boolean> accept(
+        String bidId,
+        AdOfferEvent offer,
+        Instant deadline,
+        boolean confirmationRequired,
+        String payoutAddress,
+        int difficulty
+    ) {
         // A penalty lookup can complete on the VStore queue. Return from its callback
         // before waiting for a journal write on that same queue.
-        return callbacks.run(() -> recordOffer(bidId, offer, deadline, confirmationRequired, payoutAddress));
+        return callbacks.run(() -> recordOffer(bidId, offer, deadline, confirmationRequired, payoutAddress, difficulty));
     }
 
     private boolean recordOffer(
@@ -110,7 +121,8 @@ public final class ClickConfirmationStore implements AutoCloseable {
         AdOfferEvent offer,
         Instant deadline,
         boolean confirmationRequired,
-        String payoutAddress
+        String payoutAddress,
+        int difficulty
     ) {
         acquire();
         try {
@@ -123,6 +135,8 @@ public final class ClickConfirmationStore implements AutoCloseable {
             if (payoutAddress != null) entry.put("payout", payoutAddress);
             entry.put("expires", deadline.getEpochSecond());
             entry.put("confirmed", !confirmationRequired);
+            entry.put("difficulty", difficulty);
+            entry.put("confirmationRequired", confirmationRequired);
             entry.put("status", "waiting");
             entries.put(offer.getId(), entry);
             try {
@@ -138,6 +152,10 @@ public final class ClickConfirmationStore implements AutoCloseable {
     }
 
     public AsyncTask<Void> awaitPayment(String bidId, String offerId, AdPaymentRequestEvent request) {
+        return awaitPayment(bidId, offerId, request, null);
+    }
+
+    public AsyncTask<Void> awaitPayment(String bidId, String offerId, AdPaymentRequestEvent request, Instant deadline) {
         return NGEPlatform
             .get()
             .wrapPromise((resolve, reject) -> {
@@ -148,6 +166,13 @@ public final class ClickConfirmationStore implements AutoCloseable {
                     Map<String, Object> entry = active(bidId, offerId);
                     if (!"waiting".equals(entry.get("status")) || waiters.containsKey(offerId)) {
                         throw new IllegalStateException("Payment already requested");
+                    }
+                    if (
+                        deadline != null &&
+                        !entry.containsKey("request") &&
+                        Boolean.TRUE.equals(entry.get("confirmationRequired"))
+                    ) {
+                        entry.put("expires", deadline.getEpochSecond());
                     }
                     entry.put("request", request.toMap());
                     commit();
@@ -160,6 +185,17 @@ public final class ClickConfirmationStore implements AutoCloseable {
                 }
                 if (failure != null) reject.accept(failure); else if (ready != null) signal(ready);
             });
+    }
+
+    String revision(String offerId) {
+        acquire();
+        try {
+            Map<String, Object> entry = entries.get(offerId);
+            if (entry == null) throw new IllegalArgumentException("Unknown offer");
+            return (String) entry.get("bid");
+        } finally {
+            lock.add(Boolean.TRUE);
+        }
     }
 
     public void requireActive(String bidId, String offerId) {
@@ -190,11 +226,63 @@ public final class ClickConfirmationStore implements AutoCloseable {
         if (ready != null) signal(ready);
     }
 
+    /** The embedded delegate has a bounded journal. The standalone service uses indexed SQLite counters. */
+    public int difficulty(String bidId, String viewer) {
+        return evaluate(bidId, viewer);
+    }
+
+    public boolean coolingDown(String bidId) {
+        return evaluate(bidId, null) != 0;
+    }
+
+    private int evaluate(String bidId, String viewer) {
+        acquire();
+        try {
+            long now = Instant.now().getEpochSecond();
+            long attempts = 0, successes = 0, peers = 0, confirmations = 0;
+            Map<String, Integer> distinct = new java.util.HashMap<>();
+            long cappedAttempts = 0;
+            for (Map<String, Object> entry : entries.values()) {
+                if (
+                    !bidId.equals(entry.get("bid")) ||
+                    !Boolean.TRUE.equals(entry.get("confirmationRequired")) ||
+                    !(entry.get("request") instanceof Map)
+                ) continue;
+                boolean confirmed = Boolean.TRUE.equals(entry.get("confirmed"));
+                if (
+                    InteractionPolicy.bucket(expires(entry)) >= InteractionPolicy.bucket(now) ||
+                    Boolean.TRUE.equals(entry.get("withdrawn"))
+                ) continue;
+                if (
+                    InteractionPolicy.bucket(expires(entry)) < InteractionPolicy.bucket(now) - InteractionPolicy.BUCKETS
+                ) continue;
+                String author = (String) ((Map<?, ?>) entry.get("offer")).get("pubkey");
+                if (author.equals(viewer)) {
+                    attempts++;
+                    if (confirmed) successes++;
+                } else {
+                    if (distinct.merge(author, 1, Integer::sum) <= InteractionPolicy.VIEWER_CAP) cappedAttempts++;
+                    peers++;
+                    if (confirmed) confirmations++;
+                }
+            }
+            if (viewer == null) return InteractionPolicy.coolingDown(cappedAttempts, confirmations) ? 1 : 0;
+            return InteractionPolicy.difficulty(attempts, successes, peers, confirmations, distinct.size());
+        } finally {
+            lock.add(Boolean.TRUE);
+        }
+    }
+
     public void finish(String offerId, String status) {
         acquire();
         try {
             Map<String, Object> entry = entries.get(offerId);
             if (entry == null) return;
+            if (
+                "closed".equals(status) &&
+                !Boolean.TRUE.equals(entry.get("confirmed")) &&
+                expires(entry) > Instant.now().getEpochSecond()
+            ) entry.put("withdrawn", true);
             entry.put("status", status);
             waiters.remove(offerId);
             commit();

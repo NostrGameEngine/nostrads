@@ -38,17 +38,9 @@ import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.HexFormat;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.Test;
-import org.ngengine.nostr4j.NostrPool;
-import org.ngengine.nostr4j.signer.NostrKeyPairSigner;
-import org.ngengine.nostrads.client.services.PenaltyStorage;
-import org.ngengine.nostrads.client.services.delegate.DelegateService;
-import org.ngengine.nostrads.client.services.delegate.Tracker;
+import org.ngengine.nostrads.client.services.delegate.ClickReceiver;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
 
@@ -58,49 +50,19 @@ public class TestClickConfirmationApi {
     private static final String BID = "a".repeat(64);
     private static final String OFFER = "b".repeat(64);
 
-    private static String signature(String secret, String bid, String offer, long timestamp) throws Exception {
-        Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(HexFormat.of().parseHex(secret), "HmacSHA256"));
-        return HexFormat
-            .of()
-            .formatHex(
-                mac.doFinal(("nostrads-click\n" + bid + "\n" + offer + "\n" + timestamp).getBytes(StandardCharsets.UTF_8))
-            );
-    }
-
-    @Test
-    public void signatureBindsCampaignOfferAndTime() throws Exception {
-        long timestamp = Instant.now().getEpochSecond();
-        String signed = signature(SECRET, BID, OFFER, timestamp);
-        assertTrue(ClickConfirmationApi.verify(SECRET, BID, OFFER, timestamp, signed));
-        assertFalse(ClickConfirmationApi.verify("02".repeat(32), BID, OFFER, timestamp, signed));
-        assertFalse(ClickConfirmationApi.verify(SECRET, OFFER, OFFER, timestamp, signed));
-        assertFalse(ClickConfirmationApi.verify(SECRET, BID, BID, timestamp, signed));
-        assertFalse(ClickConfirmationApi.verify(SECRET, BID, OFFER, timestamp + 1, signed));
-        assertFalse(
-            ClickConfirmationApi.verify(SECRET, BID, OFFER, timestamp - 301, signature(SECRET, BID, OFFER, timestamp - 301))
-        );
-    }
-
     @Test(timeout = 60000)
-    public void servesSignedPostAndCorsWithoutAcceptingQueryCredentials() throws Exception {
-        NostrPool pool = new NostrPool();
-        Tracker tracker = new Tracker(NGEPlatform.get().getDataStore("confirmation-api-test-" + System.nanoTime(), "tracker"));
+    public void servesInteractionPostAndCorsWithoutAcceptingQueryCredentials() throws Exception {
         AtomicInteger confirmations = new AtomicInteger();
-        DelegateService service = new DelegateService(
-            pool,
-            NostrKeyPairSigner.generate(),
-            null,
-            null,
-            null,
-            new PenaltyStorage(NGEPlatform.get().getDataStore("confirmation-api-test-" + System.nanoTime(), "penalties")),
-            tracker
-        ) {
+        ClickReceiver service = new ClickReceiver() {
+            @Override
+            public String confirmationRevision(String author, String d, String offer) {
+                if (!BID.equals(author) || !"creative".equals(d) || !OFFER.equals(offer)) throw new IllegalArgumentException();
+                return BID;
+            }
+
             @Override
             public AsyncTask<String> getClickConfirmationSecret(String bid, String offer) {
-                return BID.equals(bid) && OFFER.equals(offer)
-                    ? AsyncTask.completed(SECRET)
-                    : AsyncTask.failed(new IllegalArgumentException("Unknown offer"));
+                return AsyncTask.completed(SECRET);
             }
 
             @Override
@@ -111,34 +73,28 @@ public class TestClickConfirmationApi {
         try (ClickConfirmationApi api = new ClickConfirmationApi(service, new InetSocketAddress("127.0.0.1", 0))) {
             api.start();
             String url = "http://127.0.0.1:" + api.getPort() + ClickConfirmationApi.PATH;
-            Response preflight = send(url, "OPTIONS", null, null);
+            Response preflight = send(url, "OPTIONS", null);
             assertEquals(204, preflight.statusCode());
             assertEquals("*", preflight.origin());
-            assertEquals(405, send(url, "GET", null, null).statusCode());
-            long timestamp = Instant.now().getEpochSecond();
-            String body = "{\"bid_id\":\"" + BID + "\",\"offer_id\":\"" + OFFER + "\",\"timestamp\":" + timestamp + "}";
-            String signed = signature(SECRET, BID, OFFER, timestamp);
-            assertEquals(200, post(url, body, signed).statusCode());
+            assertEquals(405, send(url, "GET", null).statusCode());
+            String body = NGEPlatform
+                .get()
+                .toJSON(java.util.Map.of("author", BID, "d", "creative", "offer_id", OFFER, "secret", SECRET));
+            assertEquals(200, send(url, "POST", body).statusCode());
+            assertEquals(401, send(url, "POST", body.replace(SECRET, "0".repeat(64))).statusCode());
+            assertEquals(404, send(url, "POST", body.replace(BID, OFFER)).statusCode());
+            assertEquals(404, send(url, "POST", body.replace("creative", "unknown")).statusCode());
+            assertEquals(404, send(url, "POST", body.replace(OFFER, BID)).statusCode());
+            assertEquals(400, send(url, "POST", "{}").statusCode());
+            assertEquals(404, send(url + "?secret=not-allowed", "POST", body).statusCode());
+            assertEquals(413, send(url, "POST", "x".repeat(2049)).statusCode());
             assertEquals(1, confirmations.get());
-            assertEquals(401, post(url, body, "0".repeat(64)).statusCode());
-            assertEquals(400, post(url, body.replace(Long.toString(timestamp), timestamp + ".5"), signed).statusCode());
-            assertEquals(404, post(url + "?secret=not-allowed", body, signed).statusCode());
-            assertEquals(413, post(url, "x".repeat(2049), signed).statusCode());
-            assertEquals(1, confirmations.get());
-        } finally {
-            service.close();
-            tracker.close();
-            pool.close();
         }
     }
 
     private record Response(int statusCode, String origin) {}
 
-    private static Response post(String url, String body, String signature) throws Exception {
-        return send(url, "POST", body, signature);
-    }
-
-    private static Response send(String url, String method, String body, String signature) throws Exception {
+    private static Response send(String url, String method, String body) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection(Proxy.NO_PROXY);
         connection.setConnectTimeout(2000);
         connection.setReadTimeout(5000);
@@ -147,7 +103,6 @@ public class TestClickConfirmationApi {
         try {
             if (body != null) {
                 connection.setRequestProperty("Content-Type", "application/json");
-                connection.setRequestProperty("X-NostrAds-Signature", signature);
                 connection.setDoOutput(true);
                 byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                 connection.setFixedLengthStreamingMode(bytes.length);

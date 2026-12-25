@@ -111,6 +111,7 @@ public class TestDelegateCapacity {
             "?relay=wss%3A%2F%2F192.0.2.1&secret=" +
             NostrPrivateKey.generate().asHex();
         return new AdBidEvent.BidBuilder(new AdTaxonomy(), "campaign-" + index)
+            .withDifficulty(4)
             .withDescription("Test campaign")
             .withMIMEType(AdMimeType.TEXT_PLAIN)
             .withPayload("Visit")
@@ -152,6 +153,7 @@ public class TestDelegateCapacity {
             Tracker tracker = new Tracker(store);
             DelegateService service = new DelegateService(pool, signer, null, null, null, new PenaltyStorage(store), tracker)
         ) {
+            service.setMinBidDifficulty(4);
             service.setCancellationStore(store);
             service.setMaxTrackedBidsPerAdvertiser(count);
             Method process = DelegateService.class.getDeclaredMethod("processBid", SignedNostrEvent.class);
@@ -246,6 +248,7 @@ public class TestDelegateCapacity {
             Tracker tracker = new Tracker(store);
             DelegateService service = new DelegateService(pool, signer, null, null, null, new PenaltyStorage(store), tracker)
         ) {
+            service.setMinBidDifficulty(4);
             service.setCancellationStore(store);
             Method process = DelegateService.class.getDeclaredMethod("processBid", SignedNostrEvent.class);
             process.setAccessible(true);

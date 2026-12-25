@@ -1,3 +1,4 @@
+import {bidNonce} from '../src/main/resources/bid-work.mjs';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -191,7 +192,7 @@ export async function ensureImage({ catalog, event, bytes, key, now, fetchImpl =
 }
 
 function sameCampaign(event, seed, advertiser, now) {
-    return verifyEvent(event) && event.kind === 30100 && tag(event, 'k') === 'click' && event.pubkey === advertiser
+    return verifyEvent(event) && event.kind === 30100 && ['click', 'interaction'].includes(tag(event, 'k')) && event.pubkey === advertiser
         && event.created_at <= now && tag(event, 'd') === tag(seed, 'd')
         && Number.isSafeInteger(expiration(event)) && expiration(event) > event.created_at
         && JSON.parse(event.content).context === JSON.parse(seed.content).context;
@@ -253,14 +254,17 @@ export async function synchronizeDemo({ catalog, seeds, key, now = Math.floor(Da
             const missing = inventories.some(events => !events.some(stored => stored.id === current.id && verifyEvent(stored)));
             let event = current;
             const shortLifetime = expiration(current) - current.created_at < lifetime;
-            if (shortLifetime || expiration(current) <= now + renewBefore || changed || (missing && current.created_at < now - 86400)) {
+            const bits = catalog.bidDifficulty ?? 0;
+            const nonce = current.tags.find(t => t[0] === 'nonce');
+            const needsWork = bits > 0 && !(Number(nonce?.[2]) >= bits && parseInt(current.id.slice(0,6),16) < 2 ** (24 - bits));
+            if (tag(current, 'k') !== 'interaction' || needsWork || shortLifetime || expiration(current) <= now + renewBefore || changed || (missing && current.created_at < now - 86400)) {
                 if (checkOnly) throw new Error(`Demo campaign needs renewal: ${campaign.id}`);
                 const createdAt = Math.max(now, current.created_at + 1);
-                event = signEvent({
-                    kind: 30100, created_at: createdAt,
-                    tags: seed.tags.map(t => t[0] === 'expiration' ? ['expiration', String(createdAt + lifetime)] : t),
-                    content: JSON.stringify(content)
-                }, key);
+                const tags = seed.tags.filter(t => t[0] !== 'nonce')
+                    .map(t => t[0] === 'k' ? ['k', 'interaction'] : t[0] === 'expiration' ? ['expiration', String(createdAt + lifetime)] : t);
+                const body = JSON.stringify(content);
+                if (bits) await bidNonce([0, advertiser, createdAt, 30100, tags, body], bits);
+                event = signEvent({kind: 30100, created_at: createdAt, tags, content: body}, key);
                 report.renewed++;
             }
             let writes = 0;

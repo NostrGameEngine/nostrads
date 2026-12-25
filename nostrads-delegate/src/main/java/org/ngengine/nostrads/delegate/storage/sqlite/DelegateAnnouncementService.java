@@ -62,9 +62,11 @@ public final class DelegateAnnouncementService {
                         Settings.amount(config.getOrDefault("maxFeeMsats", 10000))
                     )
             );
-            user.metadata.remove(AdProfileMetadata.CLICK_CONFIRMATION);
+            user.metadata.put(AdProfileMetadata.BID_DIFFICULTY, out.bids.settings.minBidDifficulty());
+            user.metadata.remove("nostrads:click_confirmation");
+            user.metadata.remove(AdProfileMetadata.INTERACTION_CONFIRMATION);
             if (config.containsKey("confirmationUrl")) user.metadata.put(
-                AdProfileMetadata.CLICK_CONFIRMATION,
+                AdProfileMetadata.INTERACTION_CONFIRMATION,
                 Map.of("url", config.get("confirmationUrl"))
             );
         }

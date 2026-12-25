@@ -44,8 +44,11 @@ public final class AdProfileMetadata {
 
     public static final String DELEGATE = "nip-ad:delegate";
     public static final String ADVERTISER = "nip-ad:advertiser";
+    public static final String BID_DIFFICULTY = "nostrads:bid_difficulty";
+    public static final int DEFAULT_BID_DIFFICULTY = 16;
+    public static final int MAX_BID_DIFFICULTY = 22;
     public static final String FEES = "nostrads:fees";
-    public static final String CLICK_CONFIRMATION = "nostrads:click_confirmation";
+    public static final String INTERACTION_CONFIRMATION = "nostrads:interaction_confirmation";
 
     public static String confirmationEndpoint(String endpoint) {
         java.net.URI uri = java.net.URI.create(endpoint);

@@ -46,7 +46,6 @@ import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.negotiation.AdBailEvent;
 import org.ngengine.nostrads.protocol.negotiation.AdNegotiationEvent;
 import org.ngengine.nostrads.protocol.negotiation.AdOfferEvent;
-import org.ngengine.nostrads.protocol.negotiation.AdPowNegotiationEvent;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
 
@@ -75,7 +74,7 @@ public abstract class NegotiationHandler {
     private final NostrSigner signer;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Instant createAt = Instant.now();
-    private Instant deadline;
+    private volatile Instant deadline;
 
     public Instant getDeadline() {
         Instant end = deadline != null ? deadline : createAt.plus(bid.getHoldTime());
@@ -95,9 +94,6 @@ public abstract class NegotiationHandler {
         AdOfferEvent current = offer;
         if (current != null && callback != null) callback.accept(current);
     }
-
-    private int counterpartyPenalty = 0;
-    private int localPenalty = 0;
 
     private final AtomicBoolean closed = new AtomicBoolean();
 
@@ -247,6 +243,7 @@ public abstract class NegotiationHandler {
         }
         AdBailEvent.AdBailBuilder builder = new AdBailEvent.AdBailBuilder();
         builder.withReason(reason);
+        builder.withExpiration(Instant.now().plusSeconds(60));
 
         logger.fine("Bailing negotiation for offer: " + offer.getId() + " with reason: " + reason);
         return builder
@@ -275,31 +272,6 @@ public abstract class NegotiationHandler {
 
                     if (!event.isValid()) return null; // continue only if the event is valid
 
-                    if (event instanceof AdPowNegotiationEvent) {
-                        // ensure the counterparty if providing the requested proof of work (if any)
-                        if (
-                            // offer is a special case, we won't ask for pow right away as the counterparty has no
-                            // idea we want pow from them, yet
-                            !(event instanceof AdOfferEvent) && event.checkPow(counterpartyPenalty)
-                        ) {
-                            // if valid pow, we reset the counterparty penalty
-                            counterpartyPenalty = 0;
-                        } else {
-                            throw new RuntimeException("Counterparty failed to provide valid proof of work");
-                        }
-
-                        // handle penalty increase driven by the counterparty
-                        AdPowNegotiationEvent powEvent = (AdPowNegotiationEvent) event;
-                        if (powEvent.getRequestedDifficultyToRespond() > localPenalty) {
-                            int p = powEvent.getRequestedDifficultyToRespond();
-                            if (p < 0) p = 0;
-                            if (p > maxDiff) {
-                                throw new Exception("Too difficult");
-                            }
-                            this.localPenalty = p;
-                        }
-                    }
-
                     // handle bailing
                     if (event instanceof AdBailEvent) {
                         AdBailEvent bailEvent = (AdBailEvent) event;
@@ -319,45 +291,8 @@ public abstract class NegotiationHandler {
 
     protected abstract void onEvent(AdNegotiationEvent ev);
 
-    /**
-     * Punish the counterparty by increasing the penalty amount.
-     *
-     * @param increaseAmount the amount to increase the penalty by
-     * @throws Exception
-     */
-    public int punishCounterparty(int increaseAmount) throws Exception {
-        this.counterpartyPenalty += increaseAmount;
-        if (this.counterpartyPenalty > maxDiff) {
-            this.counterpartyPenalty = maxDiff;
-        }
-        return this.counterpartyPenalty;
-    }
-
-    /**
-     * Get the current penalty applied to the counterparty.
-     * @return
-     */
-    public int getCounterpartyPenalty() {
-        return counterpartyPenalty;
-    }
-
-    /**
-     * Get the current penalty applied BY the counterparty. (ie. to us)
-     * @return
-     */
-    public int getLocalPenalty() {
-        return localPenalty;
-    }
-
-    /**
-     * Set the penalty applied to the counterparty.
-     *
-     * Useful to initialize the penalty when starting a negotiation.
-     *
-     * @param penaltyAppliedToTheCounterparty
-     */
-    public void setCounterpartyPenalty(int penaltyAppliedToTheCounterparty) {
-        this.counterpartyPenalty = penaltyAppliedToTheCounterparty;
+    protected int maxDifficulty() {
+        return maxDiff;
     }
 
     /**

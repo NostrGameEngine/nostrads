@@ -80,6 +80,11 @@ public final class Bids {
             "UPDATE outbox SET state='OBSOLETE' WHERE kind='accept' AND reference IN (SELECT offer_id FROM offers WHERE bid_id=? AND state='WAITING')",
             id
         );
+        // A bid expiry also closes conversions capped by that deadline. Record them
+        // here because the general offer sweep only sees rows still in WAITING.
+        if ("EXPIRED".equals(state)) {
+            Interactions.recordExpiredBid(c, id);
+        }
         int closed = update(c, "UPDATE offers SET state=? WHERE bid_id=? AND state='WAITING'", state, id);
         if (closed > 0) update(c, "UPDATE instance SET waiting=waiting-?", closed);
     }
@@ -96,6 +101,8 @@ public final class Bids {
     public Result admit(SignedNostrEvent event, boolean candidate, Callable<Boolean> verify) throws Exception {
         String id = event.getId(), author = event.getPubkey().asHex(), d = event.getFirstTagFirstValue("d");
         if (d == null || event.getKind() != AdBidEvent.KIND) return Result.INACTIVE;
+        // Reject insufficient work before touching the coordinate, consuming a slot or opening wallet credentials.
+        if (candidate && !AdBidEvent.hasWork(event, settings.minBidDifficulty())) return Result.INACTIVE;
         String raw = candidate ? event.toEventJSON() : null;
         long expires = event.getExpiration() == null ? 0 : event.getExpiration().getEpochSecond();
         String campaign = event.getFirstTagFirstValue("campaign");
@@ -270,11 +277,29 @@ public final class Bids {
                 r -> r.getString(1),
                 now
             )) close(c, id, "EXPIRED");
-            int expired = update(
-                c,
-                "UPDATE offers SET state='EXPIRED' WHERE offer_id IN (SELECT offer_id FROM offers WHERE state='WAITING' AND expires_at<=? LIMIT 512)",
-                now
-            );
+            // Mark and sample the same bounded set; a second sweep cannot count it again.
+            int expired = 0;
+            try (
+                PreparedStatement query = prepare(
+                    c,
+                    "UPDATE offers SET state='EXPIRED' WHERE offer_id IN (SELECT offer_id FROM offers WHERE state='WAITING' AND expires_at<=? LIMIT 512) " +
+                    "RETURNING bid_id,viewer,expires_at,confirmation_required=1 AND payment_requested_at IS NOT NULL AND confirmed_at IS NULL",
+                    now
+                );
+                ResultSet result = query.executeQuery()
+            ) {
+                while (result.next()) {
+                    expired++;
+                    if (result.getBoolean(4)) Interactions.record(
+                        c,
+                        result.getString(1),
+                        result.getString(2),
+                        result.getLong(3),
+                        false
+                    );
+                }
+            }
+            Interactions.prune(c, now);
             if (expired > 0) update(c, "UPDATE instance SET waiting=waiting-?", expired);
             update(c, "DELETE FROM outbox WHERE event_id IN (SELECT event_id FROM outbox WHERE expires_at<=? LIMIT 512)", now);
             update(

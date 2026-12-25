@@ -58,9 +58,35 @@ import org.ngengine.platform.NGEPlatform;
 public class DelegateNegotiationHandler extends NegotiationHandler {
 
     private static final Logger logger = Logger.getLogger(DelegateNegotiationHandler.class.getName());
+    private int paymentDifficulty;
     private final LnUrl lnurl;
+
+    public void setPaymentDifficulty(int difficulty) {
+        if (difficulty < 0 || difficulty > maxDifficulty()) throw new IllegalArgumentException("Invalid payment difficulty");
+        paymentDifficulty = difficulty;
+    }
+
     private final Bolt11NetworkType invoiceNetwork;
     private final AtomicBoolean paymentRequested = new AtomicBoolean(false);
+    private volatile boolean recoveringPayment;
+
+    public boolean isRecoveringPayment() {
+        return recoveringPayment;
+    }
+
+    /** Restore a previously validated payment request from the delegate journal. */
+    public void resumePayment(org.ngengine.nostr4j.event.SignedNostrEvent request) {
+        recoveringPayment = true;
+        onEvent(
+            new AdPaymentRequestEvent(
+                getSigner(),
+                request,
+                getOffer(),
+                java.util.Map.of("type", "payment_request", "message", "Interaction")
+            )
+        );
+    }
+
     private Function<AdPaymentRequestEvent, AsyncTask<Void>> paymentGate = event ->
         getBidEvent().requiresClickConfirmation()
             ? AsyncTask.failed(new IllegalStateException("No click confirmation service configured"))
@@ -103,6 +129,7 @@ public class DelegateNegotiationHandler extends NegotiationHandler {
         try {
             // the offerer is requesting us to pay
             if (event instanceof AdPaymentRequestEvent) {
+                if (!getDeadline().isAfter(Instant.now()) || !AdBidEvent.hasWork(event, paymentDifficulty)) return;
                 // avoid double payments
                 if (paymentRequested.getAndSet(true)) {
                     logger.warning("Ignoring duplicate payment request: " + event.getId());
@@ -212,10 +239,10 @@ public class DelegateNegotiationHandler extends NegotiationHandler {
                 open(offer);
                 // create accept event
                 AdAcceptOfferEvent.AdAcceptOfferBuilder builder = new AdAcceptOfferEvent.AdAcceptOfferBuilder();
-                builder.requestDifficulty(getCounterpartyPenalty());
+                builder.requestDifficulty(paymentDifficulty);
                 builder.withExpiration(getDeadline());
 
-                return builder.build(getSigner(), offer, getLocalPenalty());
+                return builder.build(getSigner(), offer);
             })
             .compose(sevent -> {
                 logger.fine("Sending accept offer event for bid: " + getBidEvent().getId() + ": " + sevent);

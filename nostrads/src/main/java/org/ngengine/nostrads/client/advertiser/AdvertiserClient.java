@@ -48,6 +48,7 @@ import org.ngengine.nostr4j.signer.NostrSigner;
 import org.ngengine.nostr4j.utils.UniqueId;
 import org.ngengine.nostrads.protocol.AdBidEvent;
 import org.ngengine.nostrads.protocol.AdBidFilter;
+import org.ngengine.nostrads.protocol.AdProfileMetadata;
 import org.ngengine.nostrads.protocol.types.AdActionType;
 import org.ngengine.nostrads.protocol.types.AdAspectRatio;
 import org.ngengine.nostrads.protocol.types.AdMimeType;
@@ -68,7 +69,24 @@ public class AdvertiserClient {
     protected final NostrSigner signer;
     protected final AdTaxonomy taxonomy;
 
+    private final int bidDifficulty;
+    private final int conversionDays;
+
     public AdvertiserClient(NostrPool pool, NostrSigner signer, AdTaxonomy taxonomy) {
+        this(pool, signer, taxonomy, AdProfileMetadata.DEFAULT_BID_DIFFICULTY, AdBidEvent.DEFAULT_CONVERSION_DAYS);
+    }
+
+    protected AdBidEvent.BidBuilder newBuilder(String id) {
+        return new AdBidEvent.BidBuilder(taxonomy, id);
+    }
+
+    /** Use the chosen delegate's advertised minimum and the advertiser's confirmation window. */
+    public AdvertiserClient(NostrPool pool, NostrSigner signer, AdTaxonomy taxonomy, int bidDifficulty, int conversionDays) {
+        if (bidDifficulty < 1 || bidDifficulty > AdProfileMetadata.MAX_BID_DIFFICULTY) throw new IllegalArgumentException(
+            "Invalid bid difficulty"
+        );
+        this.bidDifficulty = bidDifficulty;
+        this.conversionDays = conversionDays;
         this.pool = pool;
         this.signer = signer;
         this.taxonomy = taxonomy;
@@ -201,7 +219,7 @@ public class AdvertiserClient {
         }
         AdAspectRatio aspectRatio = size.getAspectRatio();
         AdPriceSlot priceSlot = AdPriceSlot.fromValue(bidMsats);
-        AdBidEvent.BidBuilder builder = new AdBidEvent.BidBuilder(taxonomy, id);
+        AdBidEvent.BidBuilder builder = newBuilder(id).withDifficulty(bidDifficulty);
         if (campaignId != null || campaignName != null) builder.withCampaign(campaignId, campaignName);
         builder.withDescription(description);
         if (categories != null) {
@@ -238,7 +256,9 @@ public class AdvertiserClient {
         builder.withActionType(actionType);
         builder.withBidMsats(bidMsats);
         builder.withHoldTime(holdTime);
-        builder.withClickConfirmation(delegatePayload != null && delegatePayload.containsKey("confirmationSecret"));
+        boolean confirmation = delegatePayload != null && delegatePayload.containsKey("confirmationSecret");
+        builder.withClickConfirmation(confirmation);
+        if (confirmation) builder.withConversionDays(conversionDays);
         builder.withAspectRatio(aspectRatio);
         builder.withPriceSlot(priceSlot);
         if (expireAt != null) {

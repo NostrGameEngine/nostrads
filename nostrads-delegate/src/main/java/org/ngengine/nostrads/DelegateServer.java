@@ -342,6 +342,7 @@ public class DelegateServer {
                     case "--profile-cache-entries":
                     case "--profile-cache-ttl-seconds":
                     case "--max-waiting-offers":
+                    case "--min-bid-difficulty":
                     case "--min-free-bytes":
                         config.put(optionName(type), Long.parseLong(args[++i]));
                         break;
@@ -483,6 +484,7 @@ public class DelegateServer {
                                 "  --migrate-vstore [--dry-run] Import the stopped instance without connecting to relays"
                             );
                             System.out.println("  --expected-pubkey <hex>      Require this delegate identity");
+                            System.out.println("  --min-bid-difficulty <bits> Required bid work (1 to 22, default 16)");
                             System.out.println("  --max-creatives <n>          Global limit (0 disables quota)");
                             System.out.println("  --max-creatives-per-advertiser <n> Per advertiser limit (0 disables quota)");
                             System.out.println("  --moderator-key <key>        Trusted label signer (npub or hex)");

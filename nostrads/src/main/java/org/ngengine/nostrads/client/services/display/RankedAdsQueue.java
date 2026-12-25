@@ -50,6 +50,7 @@ import org.ngengine.nostr4j.pool.fetchpolicy.NostrPoolFetchPolicy;
 import org.ngengine.nostr4j.pool.fetchpolicy.NostrWaitForEventFetchPolicy;
 import org.ngengine.nostrads.client.services.PenaltyStorage;
 import org.ngengine.nostrads.protocol.AdBidEvent;
+import org.ngengine.nostrads.protocol.BidPerformance;
 import org.ngengine.nostrads.protocol.types.AdTaxonomy;
 import org.ngengine.platform.AsyncTask;
 import org.ngengine.platform.NGEPlatform;
@@ -59,7 +60,6 @@ public class RankedAdsQueue {
     private static final Logger logger = Logger.getLogger(AdsDisplayClient.class.getName());
     private static final int numBidsToLoad = 10;
     private static final Duration updateInterval = Duration.ofSeconds(60);
-    private static final double minBaseScore = 0.2; // Set your minimum rank threshold here
 
     private final List<RankedAd> rankedBids;
     private final PenaltyStorage penaltyStorage;
@@ -69,6 +69,10 @@ public class RankedAdsQueue {
     private final Adspace adspace;
     private final ImageOrigins imageOrigins;
     final AtomicInteger refs = new AtomicInteger(1);
+
+    private static final int STREAK_LIMIT = 4;
+    private NostrPublicKey lastDelegate;
+    private int streak;
 
     private Instant newestBidTime = null;
     private Instant oldestBidTime = null;
@@ -198,17 +202,8 @@ public class RankedAdsQueue {
                             mergeReplaceableBid(mergedBids, r);
                             if (!imageOrigins.accepts(bid)) continue;
 
-                            // load penalty for the bid
-                            try {
-                                Number n = penaltyStorage.get(bid).await();
-                                r.setPenalty(n.intValue());
-                            } catch (Exception e) {
-                                logger.log(Level.WARNING, "Error loading penalty for bid: " + bid.getId(), e);
-                                r.setPenalty(0); // if we fail to load the penalty, we assume no penalty
-                            }
-
                             // compute rank quality
-                            if ((float) r.getBaseScore() >= goodBaseScore) {
+                            if (r.getBaseScore() * weight(bid) >= goodBaseScore) {
                                 logger.finest("Adding bid: " + bid.getId() + " with score: " + r.getBaseScore());
                                 goodRanks++;
                             }
@@ -223,18 +218,25 @@ public class RankedAdsQueue {
             }
 
             mergedBids.removeIf(ad -> !imageOrigins.accepts(ad.get()));
-            // sort
+            refreshPerformance(mergedBids);
             logger.finer("Sort bids by score, total loaded: " + mergedBids.size());
-            mergedBids.sort((a, b) -> {
-                double scoreA = a.getBaseScore();
-                double scoreB = b.getBaseScore();
-                return scoreB > scoreA ? 1 : (scoreB < scoreA ? -1 : 0); // sort by score higher score first
-            });
+            sort(mergedBids, RankedAd::getBaseScore);
 
             // remove to fit the number of bids to load
             if (mergedBids.size() > numBidsToLoad) {
                 logger.finer("Trimming bids to fit the number of bids to load: " + numBidsToLoad);
-                mergedBids = mergedBids.subList(0, numBidsToLoad);
+                List<RankedAd> kept = new ArrayList<>(mergedBids.subList(0, numBidsToLoad));
+                NostrPublicKey first = kept.get(0).get().getDelegate();
+                if (kept.stream().allMatch(ad -> first.equals(ad.get().getDelegate()))) {
+                    for (int i = numBidsToLoad; i < mergedBids.size(); i++) {
+                        RankedAd next = mergedBids.get(i);
+                        if (!first.equals(next.get().getDelegate()) && weight(next.get()) > 0) {
+                            kept.set(numBidsToLoad - 1, next);
+                            break;
+                        }
+                    }
+                }
+                mergedBids = kept;
             }
 
             logger.finer("Total bids loaded: " + mergedBids.size());
@@ -261,49 +263,127 @@ public class RankedAdsQueue {
         bids.add(candidate);
     }
 
-    public RankedAd get(int width, int height, Predicate<AdBidEvent> filter) {
-        update();
-
-        // get best bid
-        if (rankedBids.isEmpty()) {
-            logger.finer("No bids available for adspace: " + adspace);
-            return null;
+    private Map<RankedAd, Double> sort(List<RankedAd> bids, java.util.function.ToDoubleFunction<RankedAd> score) {
+        // Compute once per candidate. A concurrent timeout must not change comparator ordering mid-sort.
+        long floor = adspace.getPriceSlot().getValueMsats();
+        List<AdBidEvent> comparable = new ArrayList<>();
+        Map<RankedAd, Double> scores = new java.util.HashMap<>();
+        for (RankedAd ad : bids) {
+            double base = score.applyAsDouble(ad);
+            scores.put(ad, base);
+            if (base > 0) comparable.add(ad.get());
         }
+        double reference = penaltyStorage.reference(comparable, floor);
+        for (RankedAd ad : bids) scores.put(ad, scores.get(ad) * penaltyStorage.weight(ad.get(), floor, reference));
+        bids.sort((a, b) -> Double.compare(scores.get(b), scores.get(a)));
+        return scores;
+    }
 
-        synchronized (rankedBids) {
-            // sort
-            logger.finer("Sort bids by score, total loaded: " + rankedBids.size());
-            rankedBids.sort((a, b) -> {
-                double scoreA = a.getContextualScore(adspace, width, height);
-                double scoreB = b.getContextualScore(adspace, width, height);
-                return scoreB > scoreA ? 1 : (scoreB < scoreA ? -1 : 0); // sort by score higher score first
-            });
-            logger.finer("payload Available bids per rank: " + rankedBids.size());
+    private double weight(AdBidEvent bid) {
+        return penaltyStorage.weight(bid, adspace.getPriceSlot().getValueMsats());
+    }
 
-            for (RankedAd rbid : rankedBids) {
-                AdBidEvent bid = rbid.get();
-                try {
-                    if (rbid.getBaseScore() < 0) {
-                        logger.finer("Skipping bid: " + bid.getId() + " due unmatchable properties");
-                        continue;
-                    }
-
-                    if (filter != null && !filter.test(bid)) {
-                        logger.finer("Skipping bid: " + bid.getId() + " due to filter");
-                        continue; // skip bids that do not match the filter
-                    }
-                } catch (Exception e) {
-                    logger.log(Level.WARNING, "Error applying filter to bid: " + bid.getId(), e);
-                    rbid.derank(true); // derank the bid if the filter throws an exception
-                    continue; // skip bids that throw an exception in the filter
-                }
-                rbid.derank(false);
-                logger.finer("Best bid: " + bid + "\n with score: " + rbid.getContextualScore(adspace, width, height));
-                return rbid;
+    /** One subscription with OR filters for address and author labels, before the first reservation. */
+    private void refreshPerformance(List<RankedAd> bids) {
+        if (bids.isEmpty()) return;
+        try {
+            java.util.Set<String> delegates = new java.util.LinkedHashSet<>();
+            java.util.Set<String> coordinates = new java.util.LinkedHashSet<>();
+            java.util.Set<String> authors = new java.util.LinkedHashSet<>();
+            java.util.Set<String> requested = new java.util.HashSet<>();
+            for (RankedAd ad : bids) {
+                AdBidEvent bid = ad.get();
+                String delegate = bid.getDelegate().asHex();
+                String coordinate = bid.getCoordinates().coords();
+                String author = bid.getPubkey().asHex();
+                delegates.add(delegate);
+                coordinates.add(coordinate);
+                authors.add(author);
+                requested.add(delegate + ":" + coordinate);
+                requested.add(delegate + ":" + author);
             }
+            Instant since = Instant.now().minusSeconds(BidPerformance.LIFETIME_SECONDS);
+            NostrFilter base = new NostrFilter().withKind(1985).withTag("L", BidPerformance.NAMESPACE).since(since).limit(256);
+            for (String delegate : delegates) base.withAuthor(delegate);
+            List<NostrFilter> filters = List.of(
+                base.clone().withTag("a", coordinates.toArray(new String[0])),
+                base.clone().withTag("p", authors.toArray(new String[0]))
+            );
+            List<SignedNostrEvent> labels = pool
+                .fetch(
+                    filters,
+                    NostrWaitForEventFetchPolicy.get(event -> event.getKind() == 1985, 512, true, Duration.ofMillis(1200))
+                )
+                .await();
+            long now = Instant.now().getEpochSecond();
+            Map<String, List<BidPerformance>> reports = new java.util.HashMap<>();
+            for (SignedNostrEvent label : labels) {
+                BidPerformance report = BidPerformance.parse(label, now);
+                if (report == null) continue;
+                String delegate = label.getPubkey().asHex();
+                if (requested.contains(delegate + ":" + report.target())) {
+                    reports.computeIfAbsent(delegate, ignored -> new ArrayList<>()).add(report);
+                }
+            }
+            penaltyStorage.observeAll(reports);
+        } catch (Exception unavailable) {
+            logger.log(Level.FINE, "No performance update. Keeping unexpired estimates", unavailable);
         }
+    }
 
-        return null; // no bid found that matches the filter
+    /** Count accepted placements, never speculative rankings or refused reservations. */
+    synchronized void selected(AdBidEvent bid) {
+        NostrPublicKey key = bid.getDelegate();
+        streak = key.equals(lastDelegate) ? Math.min(STREAK_LIMIT, streak + 1) : 1;
+        lastDelegate = key;
+    }
+
+    private synchronized boolean rotate(AdBidEvent bid) {
+        return streak >= STREAK_LIMIT && bid.getDelegate().equals(lastDelegate);
+    }
+
+    public RankedAd get(int width, int height, Predicate<AdBidEvent> filter) {
+        return get(width, height, filter, true);
+    }
+
+    RankedAd get(int width, int height, Predicate<AdBidEvent> filter, boolean allowRotation) {
+        update();
+        List<RankedAd> snapshot;
+        synchronized (rankedBids) {
+            snapshot = new ArrayList<>(rankedBids);
+        }
+        Map<RankedAd, Double> scores = sort(snapshot, ad -> ad.getContextualScore(adspace, width, height));
+        RankedAd fallback = null;
+        RankedAd leader = null;
+        for (RankedAd candidate : snapshot) {
+            AdBidEvent bid = candidate.get();
+            if (bid.isExpired() || scores.get(candidate) <= 0) continue;
+            boolean challenged = penaltyStorage.requiresWork(bid);
+            if (challenged && fallback != null) continue;
+            if (leader != null) {
+                if (scores.get(candidate) < 0.3 * scores.get(leader)) break;
+                if (
+                    challenged || bid.getDelegate().equals(leader.get().getDelegate()) || !penaltyStorage.canRotateTo(bid)
+                ) continue;
+            }
+            try {
+                if (filter != null && !filter.test(bid)) continue;
+            } catch (Exception error) {
+                logger.log(Level.WARNING, "Error applying filter for bid: " + bid.getId(), error);
+                candidate.recordError();
+                continue;
+            }
+            if (challenged) {
+                fallback = candidate;
+                continue;
+            }
+            if (leader == null && allowRotation && rotate(bid)) {
+                leader = candidate;
+                continue;
+            }
+            return candidate;
+        }
+        return leader != null ? leader : fallback;
     }
 
     /**

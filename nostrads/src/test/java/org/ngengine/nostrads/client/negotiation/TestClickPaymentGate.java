@@ -214,15 +214,17 @@ public class TestClickPaymentGate {
                             new UnsignedNostrEvent()
                                 .withKind(30100)
                                 .withTag("d", "test")
-                                .withTag("k", "click")
+                                .withTag("k", "interaction")
                                 .withTag("D", delegate.getPublicKey().await().asHex())
-                                .withContent(NGEPlatform.get().toJSON(Map.of("hold_time", 60, "click_confirmation", true)))
+                                .withContent(
+                                    NGEPlatform.get().toJSON(Map.of("hold_time", 60, "interaction_confirmation", true))
+                                )
                         )
                         .await()
                 );
             AdOfferEvent.OfferBuilder builder = new AdOfferEvent.OfferBuilder(viewer.getPublicKey().await());
             builder.withExpiration(Instant.now().plusSeconds(60));
-            offer = builder.build(viewer, bid, 0).await();
+            offer = builder.build(viewer, bid).await();
             AdPaymentRequestEvent.PaymentRequestBuilder payment = new AdPaymentRequestEvent.PaymentRequestBuilder();
             payment.withMessage("Clicked");
             payment.withExpiration(Instant.now().plusSeconds(60));

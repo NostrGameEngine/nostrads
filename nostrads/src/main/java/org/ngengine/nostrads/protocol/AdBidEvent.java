@@ -59,6 +59,19 @@ import org.ngengine.platform.NGEUtils;
 
 public class AdBidEvent extends AdEvent {
 
+    /** Require the committed NIP-13 target as well as the actual work on a verified event. */
+    public static boolean hasWork(SignedNostrEvent event, int minimum) {
+        if (minimum == 0) return true;
+        TagValue nonce = event.getFirstTag("nonce");
+        if (nonce == null || nonce.size() != 2 || event.getTag("nonce").size() != 1) return false;
+        try {
+            int target = Integer.parseInt(nonce.get(1));
+            return target >= minimum && target <= 256 && event.checkPow(target);
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
     public static final int KIND = 30100; // Ad Bid kind
     private static final int MAX_DESCRIPTION_LENGTH = 2048;
     private static final int MAX_TEXT_PAYLOAD_LENGTH = 16 * 1024;
@@ -105,9 +118,31 @@ public class AdBidEvent extends AdEvent {
     public String getLink() {
         String link = NGEUtils.safeString(getData("link", true));
         if (linkedOffer != null) {
-            link = link.replace("$OFFER_ID", linkedOffer.getId());
+            String separator = link.contains("#") ? (link.endsWith("#") ? "" : "&") : "#";
+            link +=
+                separator +
+                "nostrads-bid-author=" +
+                getPubkey().asHex() +
+                "&nostrads-bid-d=" +
+                encodeIdentifier(getAdId()) +
+                "&nostrads-bid-offer=" +
+                linkedOffer.getId();
         }
         return link;
+    }
+
+    private static String encodeIdentifier(String id) {
+        StringBuilder result = new StringBuilder();
+        String digits = "0123456789ABCDEF";
+        for (byte value : id.getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
+            int b = value & 255;
+            if ((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || "-_.~".indexOf(b) >= 0) {
+                result.append((char) b);
+            } else {
+                result.append('%').append(digits.charAt(b >> 4)).append(digits.charAt(b & 15));
+            }
+        }
+        return result.toString();
     }
 
     public int getMaxPayouts() {
@@ -148,8 +183,25 @@ public class AdBidEvent extends AdEvent {
         return NGEUtils.safeDurationInSeconds(getData("hold_time", true));
     }
 
+    public static final int DEFAULT_CONVERSION_DAYS = 7;
+
+    private static int conversionDays(Object value) {
+        if (value == null) return DEFAULT_CONVERSION_DAYS;
+        if (!(value instanceof Number)) throw new IllegalArgumentException("Invalid conversion window");
+        double days = ((Number) value).doubleValue();
+        if (days < 1 || days > 30 || days != Math.rint(days)) throw new IllegalArgumentException(
+            "Conversion window must be 1 to 30 days"
+        );
+        return (int) days;
+    }
+
+    /** The conversion clock starts only when the delegate receives a valid payment request. */
+    public Duration getConversionWindow() {
+        return Duration.ofDays(conversionDays(getData("conversion_days", false)));
+    }
+
     public boolean requiresClickConfirmation() {
-        Object value = getData("click_confirmation", false);
+        Object value = getData("interaction_confirmation", false);
         if (value != null && !(value instanceof Boolean)) {
             throw new IllegalArgumentException("Invalid click confirmation setting");
         }
@@ -359,15 +411,13 @@ public class AdBidEvent extends AdEvent {
             throw new Exception("Invalid payout reset interval");
         }
         getActionType();
-        if (requiresClickConfirmation()) {
-            String query = URI.create(link).getRawQuery();
-            long parameters = query == null
-                ? 0
-                : java.util.Arrays.stream(query.split("&")).filter(part -> part.equals("nostrads_offer=$OFFER_ID")).count();
-            if (parameters != 1 || link.indexOf("$OFFER_ID") != link.lastIndexOf("$OFFER_ID")) {
-                throw new Exception("Confirmed clicks require nostrads_offer=$OFFER_ID in the landing URL");
-            }
+        getConversionWindow();
+        requiresClickConfirmation();
+        String fragment = URI.create(link).getFragment();
+        if (link.contains("$OFFER_ID") || (fragment != null && fragment.contains("nostrads-bid-"))) {
+            throw new Exception("Landing URL must not include tracking parameters");
         }
+        if (getAdId().trim().isEmpty() || getAdId().length() > 256) throw new Exception("Invalid creative identifier");
         AdMimeType mimeType = getMIMEType();
         if (mimeType == AdMimeType.TEXT_PLAIN) {
             if (payload.length() > MAX_TEXT_PAYLOAD_LENGTH) throw new Exception("Text payload is too long");
@@ -413,7 +463,7 @@ public class AdBidEvent extends AdEvent {
         public BidBuilder(AdTaxonomy taxonomy, String adId) {
             this.event = new UnsignedNostrEvent();
             this.event.withKind(KIND);
-            this.event.withTag("k", "click");
+            this.event.withTag("k", "interaction");
             this.event.withTag("d", adId);
             this.taxonomy = taxonomy;
             this.content.put("hold_time", 60);
@@ -484,8 +534,13 @@ public class AdBidEvent extends AdEvent {
             return this;
         }
 
+        public BidBuilder withConversionDays(int days) {
+            content.put("conversion_days", conversionDays(days));
+            return this;
+        }
+
         public BidBuilder withClickConfirmation(boolean required) {
-            this.content.put("click_confirmation", required);
+            this.content.put("interaction_confirmation", required);
             return this;
         }
 
@@ -546,6 +601,21 @@ public class AdBidEvent extends AdEvent {
             return this;
         }
 
+        private int difficulty;
+
+        public BidBuilder withDifficulty(int bits) {
+            if (bits < 0 || bits > AdProfileMetadata.MAX_BID_DIFFICULTY) throw new IllegalArgumentException(
+                "Invalid bid difficulty"
+            );
+            difficulty = bits;
+            return this;
+        }
+
+        /** Browser bindings can yield between batches and report progress before signing once. */
+        protected AsyncTask<SignedNostrEvent> sign(NostrSigner signer, UnsignedNostrEvent unsigned, int bits) {
+            return bits == 0 ? signer.sign(unsigned) : signer.powSign(unsigned, bits);
+        }
+
         public AsyncTask<AdBidEvent> build(NostrSigner signer) {
             return NGEPlatform
                 .get()
@@ -570,12 +640,14 @@ public class AdBidEvent extends AdEvent {
                 })
                 .compose(j -> {
                     event.withContent(NGEPlatform.get().toJSON(content));
-                    return signer
-                        .sign(event)
+                    return sign(signer, event, difficulty)
                         .then(signed -> {
                             AdBidEvent adevent = new AdBidEvent(taxonomy, signed);
                             try {
                                 adevent.checkValid();
+                                if (!hasWork(signed, difficulty)) throw new IllegalStateException(
+                                    "Signer did not preserve bid proof of work"
+                                );
                             } catch (Exception e) {
                                 throw new RuntimeException(e);
                             }

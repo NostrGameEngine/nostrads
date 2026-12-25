@@ -73,7 +73,6 @@ public class AdsDisplayClient extends AbstractAdService {
     private final Map<Adspace, RankedAdsQueue> queues = new ConcurrentHashMap<>();
     private final PenaltyStorage penaltyStorage;
     private final ImageOrigins imageOrigins;
-    private int penaltyIncrease = 1; // default penalty increase for failed negotiations
     private final RefreshAdspaceCallback refreshCallback;
 
     /**
@@ -81,7 +80,7 @@ public class AdsDisplayClient extends AbstractAdService {
      * @param pool the NostrPool to use for network operations
      * @param signer the NostrSigner to use for signing events
      * @param taxonomy the AdTaxonomy to use for categorizing ads (null to instantiate a default taxonomy)
-     * @param penaltyStorage the PenaltyStorage to use for storing and retrieving POW penalties
+     * @param penaltyStorage the PenaltyStorage to use for ranking advertisers and delegates
      */
     public AdsDisplayClient(
         @Nonnull NostrPool pool,
@@ -131,14 +130,6 @@ public class AdsDisplayClient extends AbstractAdService {
     }
 
     /**
-     * Set the value to sum to the penalty for each negotiation that ends with a punishment.
-     * @param penaltyIncrease
-     */
-    public void setPenaltyIncrease(int penaltyIncrease) {
-        this.penaltyIncrease = penaltyIncrease;
-    }
-
-    /**
      * Register an adspace for displaying ads.
      * If two adspaces are equals, they will share the same queue of bids.
      * @param adspace the adspace to register
@@ -179,7 +170,15 @@ public class AdsDisplayClient extends AbstractAdService {
      */
     private class Listener implements OfferListener {
 
-        private volatile boolean requestedPayment = false;
+        private volatile boolean requestedPayment;
+        private volatile boolean published;
+        private volatile boolean refused;
+        private volatile boolean localBail;
+        private volatile boolean remoteBail;
+        private Function<AdBidEvent, Boolean> tryNext;
+        private volatile boolean switched;
+        private boolean newChallenge;
+        private Function<AdBidEvent, Boolean> tryAlternative;
         private final ShowCallback showAd;
         private final RefreshAdspaceCallback invalidate;
         private final CompletedCallback completedCallback;
@@ -193,39 +192,44 @@ public class AdsDisplayClient extends AbstractAdService {
         @Override
         public void verifyPayout(NegotiationHandler neg, AdPayoutEvent event) {
             logger.finer("Received payout event: " + event.getId() + " for bidding: " + neg.getBidEvent().getId());
-            // we do not verify the payouts for now,
-
-            // mark negotiation as completed
-            neg.markCompleted();
-
-            // remember the penalty
-            penaltyStorage.set(neg);
+            if (requestedPayment) neg.markCompleted();
         }
 
         @Override
         public void onRequestingPayment(NegotiationHandler neg) {
-            // this flag will be used to know when to punish the counterparty
             requestedPayment = true;
+            penaltyStorage.interacted(neg.getBidEvent());
+        }
+
+        @Override
+        public void onPaymentPublished(NegotiationHandler neg) {
+            published = true;
+        }
+
+        @Override
+        public void onDifficulty(NegotiationHandler neg, int difficulty) {
+            penaltyStorage.accepted(neg.getBidEvent());
+            newChallenge = penaltyStorage.rememberWork(neg.getBidEvent(), difficulty);
         }
 
         @Override
         public void onBail(NegotiationHandler neg, AdBailEvent event, boolean initiatedByCounterparty) {
-            // if bailed after requesting payment, we punish automatically
             if (initiatedByCounterparty) {
-                if (requestedPayment) {
-                    logger.finer("Bail after payment request, punishing counterparty directly");
-                    try {
-                        neg.punishCounterparty(penaltyIncrease);
-                    } catch (Exception e) {
-                        logger.log(Level.WARNING, "Failed to punish counterparty", e);
-                    }
-                }
-                penaltyStorage.set(neg);
+                remoteBail = true;
+                refused = requestedPayment;
+            } else {
+                localBail = event.getReason() != Reason.EXPIRED;
             }
         }
 
         @Override
         public void showAd(NegotiationHandler neg, AdAcceptOfferEvent acp, Consumer<String> notifyShown) {
+            if (newChallenge && tryAlternative != null && tryAlternative.apply(neg.getBidEvent())) {
+                switched = true;
+                neg.bail(Reason.CANCELLED);
+                unregisterNegotiation(neg);
+                return;
+            }
             neg.markAccepted();
             AdOfferEvent offer = acp.getOffer();
             if (offer == null) return;
@@ -237,14 +241,6 @@ public class AdsDisplayClient extends AbstractAdService {
                             return null;
                         }
                         if (neg.isClosed()) return null;
-                        // if the advertiser has penalized us, we counter-penalize them (assuming we are
-                        // always honest)  this will naturally deprioritize their ads in the future
-                        if (neg.getLocalPenalty() > 0) {
-                            int p = neg.getCounterpartyPenalty();
-                            if (neg.getLocalPenalty() > p) {
-                                neg.setCounterpartyPenalty(neg.getLocalPenalty());
-                            }
-                        }
                         notifyShown.accept("Ad clicked");
                         return null;
                     })
@@ -258,17 +254,25 @@ public class AdsDisplayClient extends AbstractAdService {
 
         @Override
         public void onClose(NegotiationHandler neg, AdOfferEvent offer) {
-            if (offer == null) return;
-            boolean completed = neg.isCompleted();
-            if (completedCallback != null) {
-                completedCallback.accept(
-                    neg,
-                    offer,
-                    completed,
-                    "Negotiation closed" + (completed ? " successfully" : " without payment")
-                );
+            if (offer == null || switched) return;
+            boolean timedOut = !remoteBail && !localBail && !isClosed() && !neg.isAccepted();
+            if (remoteBail && !neg.isAccepted()) penaltyStorage.declined(neg.getBidEvent());
+            if (refused || timedOut) penaltyStorage.failed(neg.getBidEvent(), refused);
+            if (
+                !neg.isAccepted() &&
+                (remoteBail || timedOut) &&
+                !isClosed() &&
+                tryNext != null &&
+                tryNext.apply(neg.getBidEvent())
+            ) {
+                switched = true;
+                return;
             }
-            if (!completed) {
+            boolean delivered = !refused && (published || neg.isCompleted());
+            if (completedCallback != null) {
+                completedCallback.accept(neg, offer, delivered, delivered ? "Payment request submitted" : "Negotiation closed");
+            }
+            if (!delivered) {
                 invalidate.accept(neg, offer, "negotiation closed");
             }
         }
@@ -296,74 +300,113 @@ public class AdsDisplayClient extends AbstractAdService {
                         if (queue == null) {
                             throw new IllegalStateException("Adspace not registered: " + adspace);
                         }
-                        RankedAd gad = queue.get(
+                        java.util.function.Predicate<AdBidEvent> allowed = bid -> {
+                            try {
+                                return filter.apply(bid).await();
+                            } catch (Exception e) {
+                                logger.log(Level.WARNING, "Could not check placement eligibility", e);
+                                return false;
+                            }
+                        };
+                        penaltyStorage.ready().await();
+                        RankedAd selected = queue.get(width, height, allowed);
+                        if (selected == null) throw new IllegalStateException("No ads available for adspace: " + adspace);
+                        select(
+                            selected,
+                            queue,
+                            adspace,
                             width,
                             height,
-                            bid -> {
-                                try {
-                                    return filter.apply(bid).await();
-                                } catch (Exception e) {
-                                    logger.log(Level.WARNING, "Error applying filter for bid: " + bid.getId(), e);
-                                    return false;
-                                }
-                            }
+                            allowed,
+                            showCallback,
+                            completedCallback,
+                            res,
+                            rej,
+                            true
                         );
-                        if (gad == null) {
-                            throw new IllegalStateException("No ads available for adspace: " + adspace);
-                        }
-                        AdBidEvent ad = gad.get().clone();
-
-                        if (ad == null) {
-                            throw new IllegalStateException("No ads available for adspace: " + adspace);
-                        }
-
-                        Listener l = new Listener(
-                            (bid, offer) -> {
-                                ad.linkOffer(offer);
-                                return showCallback
-                                    .apply(bid, offer)
-                                    .then(result -> {
-                                        if (!result) {
-                                            rej.accept(new RuntimeException("Ad display rejected by user"));
-                                        } else {
-                                            res.accept(ad);
-                                        }
-                                        return result;
-                                    });
-                            },
-                            (neg, offer, reason) -> {
-                                refreshCallback.accept(neg, offer, reason);
-                                gad.derank(true);
-                                rej.accept(new Exception("Ad negotiation failed: " + reason));
-                            },
-                            completedCallback
-                        );
-                        logger.finer("Creating negotiation handler for bid: " + ad.getId());
-
-                        openNegotiation(adspace.getAppKey(), ad, l)
-                            .compose(n -> {
-                                OffererNegotiationHandler oneg = (OffererNegotiationHandler) n;
-                                logger.finer("Negotiation opened for bid: " + ad.getId());
-                                return oneg
-                                    .makeOffer()
-                                    .then(ignored -> {
-                                        return ad;
-                                    });
-                            })
-                            .catchException(e -> {
-                                gad.derank(true);
-                                rej.accept(
-                                    new RuntimeException(
-                                        "Error opening negotiation for bid: " + ad.getId() + " in adspace: " + adspace,
-                                        e
-                                    )
-                                );
-                            });
                         return null;
                     })
                     .catchException(ex -> {
                         rej.accept(ex);
                     });
+            });
+    }
+
+    private void select(
+        RankedAd candidate,
+        RankedAdsQueue queue,
+        Adspace space,
+        int width,
+        int height,
+        java.util.function.Predicate<AdBidEvent> allowed,
+        ShowCallback show,
+        CompletedCallback completed,
+        Consumer<AdBidEvent> resolve,
+        Consumer<Throwable> reject,
+        boolean allowSwitch
+    ) {
+        AdBidEvent ad = candidate.get().clone();
+        Listener listener = new Listener(
+            (bid, offer) -> {
+                queue.selected(bid);
+                ad.linkOffer(offer);
+                return show
+                    .apply(bid, offer)
+                    .then(result -> {
+                        if (Boolean.TRUE.equals(result)) resolve.accept(ad); else reject.accept(
+                            new IllegalStateException("Ad display rejected by user")
+                        );
+                        return result;
+                    });
+            },
+            (neg, offer, reason) -> {
+                refreshCallback.accept(neg, offer, reason);
+                reject.accept(new IllegalStateException("Ad negotiation failed: " + reason));
+            },
+            completed
+        );
+        if (allowSwitch) {
+            listener.tryNext =
+                current -> {
+                    RankedAd alternative = queue.get(
+                        width,
+                        height,
+                        bid -> !bid.getId().equals(current.getId()) && allowed.test(bid),
+                        false
+                    );
+                    if (alternative == null) return false;
+                    select(alternative, queue, space, width, height, allowed, show, completed, resolve, reject, false);
+                    return true;
+                };
+            // Only one speculative switch. Keep a challenged offer if it is the only eligible one.
+            listener.tryAlternative =
+                current -> {
+                    RankedAd alternative = queue.get(
+                        width,
+                        height,
+                        bid ->
+                            !bid.getDelegate().equals(current.getDelegate()) &&
+                            !penaltyStorage.requiresWork(bid) &&
+                            allowed.test(bid),
+                        false
+                    );
+                    if (alternative == null) return false;
+                    select(alternative, queue, space, width, height, allowed, show, completed, resolve, reject, false);
+                    return true;
+                };
+        }
+        openNegotiation(space.getAppKey(), ad, listener)
+            .compose(neg ->
+                ((OffererNegotiationHandler) neg).makeOffer()
+                    .catchException(error -> {
+                        listener.localBail = true;
+                        unregisterNegotiation(neg);
+                    })
+            )
+            .catchException(error -> {
+                if (listener.switched) return;
+                candidate.recordError();
+                reject.accept(error);
             });
     }
 
@@ -397,26 +440,16 @@ public class AdsDisplayClient extends AbstractAdService {
             getMaxDiff()
         );
 
-        // load the initial penalty for the negotiation
         return penaltyStorage
-            .get(negotiation.getBidEvent())
-            .then(penalty -> {
-                negotiation.setCounterpartyPenalty(penalty);
-                if (penalty > 0) {
-                    logger.finer("Setting counterparty penalty for " + negotiation.getBidEvent().getId() + ": " + penalty);
-                }
-                return negotiation;
-            })
-            .then(neg -> {
-                // add the listener if provided
-                if (listener != null) neg.addListener(listener);
-                // we register the negotiation, the parent class will track and close it when needed (eg. if it expires)
-                registerNegotiation(neg, bid.getDelegate());
+            .initialized()
+            .then(ignored -> {
+                if (listener != null) negotiation.addListener(listener);
+                registerNegotiation(negotiation, bid.getDelegate());
                 if (isCancelled(bid)) {
-                    unregisterNegotiation(neg);
+                    unregisterNegotiation(negotiation);
                     throw new IllegalStateException("Cannot negotiate a cancelled bid");
                 }
-                return neg;
+                return negotiation;
             });
     }
 }

@@ -111,7 +111,7 @@ public class TestAds {
 
         AdTaxonomy taxonomy = new AdTaxonomy();
 
-        AdvertiserClient client = new AdvertiserClient(pool, advertiserSigner, taxonomy);
+        AdvertiserClient client = new AdvertiserClient(pool, advertiserSigner, taxonomy, 4, 7);
 
         AdBidEvent bid = client
             .newBid(
@@ -127,7 +127,7 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.CLICK,
+                AdActionType.INTERACTION,
                 1000,
                 Duration.ofSeconds(60 * 5),
                 NostrPrivateKey.generate().getPublicKey(),
@@ -166,7 +166,7 @@ public class TestAds {
         assertEquals("639", bid.getFirstTagFirstValue("t"));
         assertEquals("text/plain", bid.getFirstTagFirstValue("m"));
         assertEquals("480x60", bid.getFirstTagFirstValue("s"));
-        assertEquals("click", bid.getFirstTagFirstValue("k"));
+        assertEquals("interaction", bid.getFirstTagFirstValue("k"));
         assertEquals("8:1", bid.getFirstTagFirstValue("S"));
         assertEquals("BTC1_000", bid.getFirstTagFirstValue("f"));
         assertNotNull(expirationTagValue);
@@ -208,7 +208,7 @@ public class TestAds {
         NostrKeyPairSigner advertiserSigner = new NostrKeyPairSigner(advertiserKeyPair);
 
         AdTaxonomy taxonomy = new AdTaxonomy();
-        AdvertiserClient client = new AdvertiserClient(pool, advertiserSigner, taxonomy);
+        AdvertiserClient client = new AdvertiserClient(pool, advertiserSigner, taxonomy, 4, 7);
 
         AdBidEvent bid = client
             .newBid(
@@ -224,7 +224,7 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.CLICK,
+                AdActionType.INTERACTION,
                 1000,
                 Duration.ofSeconds(30),
                 NostrPrivateKey.generate().getPublicKey(),
@@ -270,7 +270,7 @@ public class TestAds {
         {
             NostrKeyPairSigner advertiserSigner = new NostrKeyPairSigner(advertiserKeyPair);
 
-            AdvertiserClient client = new AdvertiserClient(pool, advertiserSigner, taxonomy);
+            AdvertiserClient client = new AdvertiserClient(pool, advertiserSigner, taxonomy, 4, 7);
 
             AdBidEvent bid = client
                 .newBid(
@@ -286,7 +286,7 @@ public class TestAds {
                     AdSize.HORIZONTAL_480x60,
                     "https://ngengine.org",
                     "Click here!",
-                    AdActionType.CLICK,
+                    AdActionType.INTERACTION,
                     1000,
                     Duration.ofSeconds(60 * 5),
                     NostrPrivateKey.generate().getPublicKey(),
@@ -342,7 +342,7 @@ public class TestAds {
 
         {
             NostrKeyPairSigner advertiserSigner = new NostrKeyPairSigner(advertiserKeyPair);
-            AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy);
+            AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy, 4, 7);
 
             AdBidEvent bid = advClient
                 .newBid(
@@ -358,7 +358,7 @@ public class TestAds {
                     AdSize.HORIZONTAL_480x60,
                     "https://ngengine.org",
                     "Click here!",
-                    AdActionType.CLICK,
+                    AdActionType.INTERACTION,
                     1000,
                     Duration.ofSeconds(60 * 5),
                     NostrPrivateKey.generate().getPublicKey(),
@@ -407,7 +407,7 @@ public class TestAds {
 
         {
             NostrKeyPairSigner advertiserSigner = new NostrKeyPairSigner(advertiserKeyPair);
-            AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy);
+            AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy, 4, 7);
 
             AdBidEvent bid = advClient
                 .newBid(
@@ -423,7 +423,7 @@ public class TestAds {
                     AdSize.HORIZONTAL_480x60,
                     "https://ngengine.org",
                     "Click here!",
-                    AdActionType.CLICK,
+                    AdActionType.INTERACTION,
                     1000,
                     Duration.ofSeconds(60 * 5),
                     NostrPrivateKey.generate().getPublicKey(),
@@ -482,7 +482,7 @@ public class TestAds {
 
         NostrKeyPair advertiserKeyPair = new NostrKeyPair(NostrPrivateKey.generate());
         NostrKeyPairSigner advertiserSigner = new NostrKeyPairSigner(advertiserKeyPair);
-        AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy);
+        AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy, 4, 7);
 
         AdBidEvent bid = advClient
             .newBid(
@@ -498,7 +498,7 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.CLICK,
+                AdActionType.INTERACTION,
                 2000,
                 Duration.ofSeconds(60 * 5),
                 NostrPrivateKey.generate().getPublicKey(),
@@ -581,7 +581,7 @@ public class TestAds {
         System.out.println("Delegate key: " + delegateKeyPair.getPublicKey());
         System.out.println("Offerer key: " + offererKeyPair.getPublicKey());
 
-        AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy);
+        AdvertiserClient advClient = new AdvertiserClient(pool, advertiserSigner, taxonomy, 4, 7);
 
         AdBidEvent bid = advClient
             .newBid(
@@ -597,7 +597,7 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.CLICK,
+                AdActionType.INTERACTION,
                 3000,
                 Duration.ofSeconds(60 * 5),
                 delegateKeyPair.getPublicKey(),
@@ -626,7 +626,7 @@ public class TestAds {
                 AdSize.HORIZONTAL_480x60,
                 "https://ngengine.org",
                 "Click here!",
-                AdActionType.CLICK,
+                AdActionType.INTERACTION,
                 1000,
                 Duration.ofSeconds(60 * 5),
                 delegateKeyPair.getPublicKey(),
@@ -656,6 +656,7 @@ public class TestAds {
             dailyBudgetTracker
         );
 
+        delegate.setMinBidDifficulty(4);
         delegate.listen(Instant.now().minusSeconds(160));
         System.out.println("Starting display client...");
         NGEPlatform

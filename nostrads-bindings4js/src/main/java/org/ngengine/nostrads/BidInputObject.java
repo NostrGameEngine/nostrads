@@ -74,6 +74,9 @@ public interface BidInputObject extends JSObject {
     @JSProperty
     String getConfirmationSecret();
 
+    @JSProperty
+    String getConfirmationMode();
+
     @JSProperty(value = "callToAction")
     String getCallToAction();
 
@@ -82,6 +85,12 @@ public interface BidInputObject extends JSObject {
 
     @JSProperty
     double getBid();
+
+    @JSProperty
+    double getBidDifficulty();
+
+    @JSProperty
+    double getConversionDays();
 
     @JSProperty
     double getHoldTime();

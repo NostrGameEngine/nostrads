@@ -106,11 +106,15 @@ public final class Database implements AutoCloseable {
                     update(c, "INSERT INTO instance(id,pubkey) VALUES(1,?)", owner);
                     update(c, "PRAGMA user_version=1");
                 } else if (
-                    (schema != 1 && schema != 2) || !owner.equals(string(c, "SELECT pubkey FROM instance WHERE id=1"))
+                    (schema < 1 || schema > 3) || !owner.equals(string(c, "SELECT pubkey FROM instance WHERE id=1"))
                 ) throw new IllegalStateException("Ledger schema or delegate identity mismatch");
                 if (schema < 2) {
                     migrate(c, "002");
                     update(c, "PRAGMA user_version=2");
+                }
+                if (schema < 3) {
+                    migrate(c, "003");
+                    update(c, "PRAGMA user_version=3");
                 }
                 return null;
             });

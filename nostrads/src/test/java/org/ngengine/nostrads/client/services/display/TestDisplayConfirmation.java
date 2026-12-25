@@ -82,7 +82,7 @@ public class TestDisplayConfirmation {
             AdTaxonomy taxonomy = new AdTaxonomy();
             BidPool pool = new BidPool();
             try {
-                AdvertiserClient publisher = new AdvertiserClient(pool, advertiser, taxonomy);
+                AdvertiserClient publisher = new AdvertiserClient(pool, advertiser, taxonomy, 4, 7);
                 String campaignId = "ab".repeat(32);
                 pool.bid =
                     publisher
@@ -99,7 +99,7 @@ public class TestDisplayConfirmation {
                             AdSize.RECTANGLE_256x256,
                             "https://example.com",
                             null,
-                            AdActionType.CLICK,
+                            AdActionType.INTERACTION,
                             1000,
                             Duration.ofMinutes(5),
                             delegate.getPublicKey().await(),
@@ -135,9 +135,7 @@ public class TestDisplayConfirmation {
                     );
                     assertTrue("Display listener was not installed", client.opened.await(5, TimeUnit.SECONDS));
                     AdOfferEvent offer = new AdOfferEvent.OfferBuilder(app).build(offerer, pool.bid).await();
-                    AdAcceptOfferEvent accepted = new AdAcceptOfferEvent.AdAcceptOfferBuilder()
-                        .build(delegate, offer, 0)
-                        .await();
+                    AdAcceptOfferEvent accepted = new AdAcceptOfferEvent.AdAcceptOfferBuilder().build(delegate, offer).await();
                     CountDownLatch finished = new CountDownLatch(1);
                     AtomicInteger notified = new AtomicInteger();
                     try (RecordingNegotiation negotiation = new RecordingNegotiation(app, pool, offerer, pool.bid, finished)) {
@@ -178,18 +176,7 @@ public class TestDisplayConfirmation {
         volatile OffererNegotiationHandler.OfferListener listener;
 
         CapturingClient(NostrPool pool, NostrKeyPairSigner signer, AdTaxonomy taxonomy) {
-            super(
-                pool,
-                signer,
-                taxonomy,
-                new PenaltyStorage(null) {
-                    @Override
-                    public AsyncTask<Integer> get(AdBidEvent event) {
-                        return AsyncTask.completed(0);
-                    }
-                },
-                (neg, offer, reason) -> {}
-            );
+            super(pool, signer, taxonomy, new PenaltyStorage(null), (neg, offer, reason) -> {});
         }
 
         @Override

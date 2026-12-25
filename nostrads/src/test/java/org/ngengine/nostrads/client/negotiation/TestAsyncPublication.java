@@ -73,7 +73,7 @@ public class TestAsyncPublication {
         NostrKeyPairSigner advertiserSigner = newSigner();
         NostrKeyPairSigner delegateSigner = newSigner();
         NostrKeyPairSigner offererSigner = newSigner();
-        advertiser = new AdvertiserClient(pool, advertiserSigner, new AdTaxonomy());
+        advertiser = new AdvertiserClient(pool, advertiserSigner, new AdTaxonomy(), 4, 7);
         bid =
             advertiser
                 .newBid(
@@ -89,7 +89,7 @@ public class TestAsyncPublication {
                     AdSize.HORIZONTAL_480x60,
                     "https://example.com",
                     null,
-                    AdActionType.CLICK,
+                    AdActionType.INTERACTION,
                     1000,
                     Duration.ofMinutes(5),
                     delegateSigner.getPublicKey().await(),
@@ -124,12 +124,20 @@ public class TestAsyncPublication {
     }
 
     @Test(timeout = 10000)
-    public void waitsForOuterPublicationAndEveryAcknowledgement() throws Exception {
+    public void waitsForPublicationAndRequiredAcknowledgements() throws Exception {
         Pending<NostrMessageAck> late = new Pending<>();
         List<AsyncTask<NostrMessageAck>> acknowledgements = Arrays.asList(completed(ack(true)), late.task);
         AsyncTask<?> result = publish();
         assertPending(result);
         pool.publication.resolve(acknowledgements);
+        if (operation.equals("payment")) {
+            result.await();
+            assertTrue(offerer.isClosed());
+            assertFalse(offerer.isCompleted());
+            assertFalse(late.task.isDone());
+            late.resolve(ack(false));
+            return;
+        }
         assertPending(result);
         late.resolve(ack(true));
         Object value = result.await();
@@ -205,11 +213,14 @@ public class TestAsyncPublication {
     }
 
     @Test(timeout = 10000)
-    public void realPoolPolicySuccessStillWaitsForRemainingRelay() throws Exception {
+    public void onlyPaymentRequestsFinishOnFirstRelaySuccess() throws Exception {
         Pending<NostrMessageAck> late = new Pending<>();
         pool.relayResults = Arrays.asList(completed(ack(true)), late.task);
         AsyncTask<?> result = publish();
-        assertPending(result);
+        if (operation.equals("payment")) {
+            result.await();
+            assertTrue(offerer.isClosed());
+        } else assertPending(result);
         late.reject(new IllegalStateException("Other relay unavailable"));
         Object value = result.await();
         if (!isNegotiation()) assertEquals(pool.relayResults, value);

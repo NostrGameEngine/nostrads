@@ -183,7 +183,7 @@ public final class Negotiations implements ClickReceiver {
     }
 
     private void reject(AdOfferEvent offer, AdBailEvent.Reason reason) throws Exception {
-        long until = Math.min(Instant.now().getEpochSecond() + 60, offer.getExpiration().getEpochSecond());
+        long until = Instant.now().getEpochSecond() + 60;
         out.reply(bail(offer, reason, until), offer.getId(), until);
     }
 
@@ -236,7 +236,8 @@ public final class Negotiations implements ClickReceiver {
             !allowed("bidders", bid.getPubkey().asHex()) ||
             !target(bid.getTargetedOfferers(), offer.getPubkey()) ||
             !target(bid.getTargetedApps(), offer.getAppPubkey()) ||
-            !approved(bid)
+            !approved(bid) ||
+            (bid.requiresClickConfirmation() && ledger.coolingDown(bid.getId()))
         ) {
             reject(offer, AdBailEvent.Reason.CANCELLED);
             return;
@@ -251,7 +252,7 @@ public final class Negotiations implements ClickReceiver {
         String destination = profiles.resolve(app);
         long deadline = Math.min(Instant.now().plus(bid.getHoldTime()).getEpochSecond(), bid.getExpiration().getEpochSecond());
         if (!event.getExpiration().isAfter(Instant.now())) return;
-        int penalty = ledger.penalty(bid.getPubkey().asBech32());
+        int penalty = bid.requiresClickConfirmation() ? ledger.paymentDifficulty(bid.getId(), viewer) : 0;
         AdAcceptOfferEvent.AdAcceptOfferBuilder builder = new AdAcceptOfferEvent.AdAcceptOfferBuilder();
         builder.requestDifficulty(penalty);
         builder.withExpiration(Instant.ofEpochSecond(deadline));
@@ -266,7 +267,7 @@ public final class Negotiations implements ClickReceiver {
             bid.requiresClickConfirmation(),
             penalty
         );
-        if (!ledger.accept(row, reply(builder.build(signer, offer, 0).await()), terms) && ledger.find(row.id()) == null) reject(
+        if (!ledger.accept(row, reply(builder.build(signer, offer).await()), terms) && ledger.find(row.id()) == null) reject(
             offer,
             AdBailEvent.Reason.UNKNOWN
         );
@@ -282,13 +283,30 @@ public final class Negotiations implements ClickReceiver {
         AdNegotiationEvent parsed = AdNegotiationEvent.cast(signer, event, offer).await();
         parsed.checkValid();
         if (parsed instanceof AdBailEvent) ledger.bail(row.id(), row.viewer());
-        if (parsed instanceof AdPaymentRequestEvent && (row.penalty() == 0 || event.checkPow(row.penalty()))) {
-            Decision result = ledger.click(row.id(), row.viewer(), event.toEventJSON());
+        if (parsed instanceof AdPaymentRequestEvent && (row.penalty() == 0 || AdBidEvent.hasWork(event, row.penalty()))) {
+            AdBidEvent active = bid(row.bid(), true);
+            if (active == null) return;
+            Decision result = ledger.click(
+                row.id(),
+                row.viewer(),
+                event.toEventJSON(),
+                active.getConversionWindow().getSeconds()
+            );
             if (result == Decision.OUT_OF_BUDGET || result == Decision.PAYOUT_LIMIT) reject(
                 offer,
                 AdBailEvent.Reason.valueOf(result.name())
             );
         }
+    }
+
+    public String confirmationRevision(String author, String creative, String offerId) throws Exception {
+        Ledger.Offer row = ledger.find(offerId);
+        if (row == null) throw new IllegalArgumentException("Unknown offer");
+        AdBidEvent bid = bid(row.bid(), true);
+        if (bid == null || !author.equals(bid.getPubkey().asHex()) || !creative.equals(bid.getAdId())) {
+            throw new IllegalArgumentException("Unknown creative");
+        }
+        return bid.getId();
     }
 
     public AsyncTask<String> getClickConfirmationSecret(String bidId, String offerId) {

@@ -11,6 +11,7 @@ package org.ngengine.nostrads.delegate;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.Map;
+import org.ngengine.nostrads.protocol.AdProfileMetadata;
 
 /** Administrative quotas and technical limits have intentionally different zero semantics. */
 public record Settings(
@@ -29,6 +30,7 @@ public record Settings(
     int profileTtl,
     boolean metrics,
     int maxWaiting,
+    int minBidDifficulty,
     long minimumBytes
 ) {
     public static long amount(Object value) {
@@ -55,6 +57,8 @@ public record Settings(
         Path root = Path.of(System.getenv().getOrDefault("APP_DATA_DIR", System.getProperty("user.home") + "/.nostrads"));
         long bytes = amount(config.getOrDefault("minFreeBytes", 256L * 1024 * 1024));
         if (bytes < 0) throw new IllegalArgumentException("Invalid minFreeBytes");
+        int minimum = limit(config, "minBidDifficulty", AdProfileMetadata.DEFAULT_BID_DIFFICULTY, 1);
+        if (minimum > AdProfileMetadata.MAX_BID_DIFFICULTY) throw new IllegalArgumentException("Invalid minBidDifficulty");
         return new Settings(
             Path.of((String) config.getOrDefault("databasePath", root.resolve("nostrads.sqlite").toString())),
             limit(config, "maxCreatives", 0, 0),
@@ -71,6 +75,7 @@ public record Settings(
             limit(config, "profileCacheTtlSeconds", 900, 1),
             flag(config, "metricsEnabled", false),
             limit(config, "maxWaitingOffers", 200000, 1),
+            minimum,
             bytes
         );
     }

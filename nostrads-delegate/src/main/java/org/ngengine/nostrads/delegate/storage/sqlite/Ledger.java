@@ -93,26 +93,18 @@ public final class Ledger implements SettlementRepository {
         });
     }
 
-    public int penalty(String author) throws Exception {
-        return db.read(c ->
-            Math.toIntExact(
-                number(
-                    c,
-                    "SELECT value FROM penalties WHERE identity=? AND (expires_at IS NULL OR expires_at>?)",
-                    author,
-                    bids.now()
-                )
-            )
-        );
+    public int paymentDifficulty(String bid, String viewer) throws Exception {
+        return db.read(c -> Interactions.required(c, bid, viewer, bids.now()));
     }
 
+    // Keep holds on the revision that owns each payment leg, but authorize against
+    // all revisions of the same advertiser's creative inside this transaction.
+    private static final String COORDINATE_WINDOWS =
+        " FROM bids origin JOIN bids b ON b.author=origin.author AND b.d=origin.d " +
+        "JOIN budget_windows w ON w.bid_id=b.bid_id WHERE origin.bid_id=? AND w.counter=? ";
+
     private long start(Connection c, String bid, String counter) throws SQLException {
-        return number(
-            c,
-            "SELECT window_start FROM budget_windows WHERE bid_id=? AND counter=? ORDER BY window_start DESC LIMIT 1",
-            bid,
-            counter
-        );
+        return number(c, "SELECT COALESCE(MAX(w.window_start),0)" + COORDINATE_WINDOWS, bid, counter);
     }
 
     private boolean fits(
@@ -130,14 +122,13 @@ public final class Ledger implements SettlementRepository {
         return (
             number(
                 c,
-                "SELECT EXISTS(SELECT 1 FROM budget_windows WHERE bid_id=? AND counter=? AND window_start=? AND held<=? - spent - ?)",
+                "SELECT COALESCE(SUM(w.held+w.spent),0)" + COORDINATE_WINDOWS + "AND w.window_start=?",
                 bid,
                 counter,
-                start,
-                limit,
-                amount
-            ) ==
-            1
+                start
+            ) <=
+            limit -
+            amount
         );
     }
 
@@ -235,37 +226,64 @@ public final class Ledger implements SettlementRepository {
         return db.read(c -> offer(c, id));
     }
 
+    public boolean coolingDown(String bid) throws Exception {
+        return db.read(c -> Interactions.coolingDown(c, bid, bids.now()));
+    }
+
     public void bail(String id, String viewer) throws Exception {
         db.write(c -> {
             if (
-                update(c, "UPDATE offers SET state='BAILED' WHERE offer_id=? AND viewer=? AND state='WAITING'", id, viewer) > 0
+                update(
+                    c,
+                    "UPDATE offers SET state='BAILED' WHERE offer_id=? AND viewer=? AND state='WAITING' AND payment_requested_at IS NULL",
+                    id,
+                    viewer
+                ) >
+                0
             ) update(c, "UPDATE instance SET waiting=waiting-1");
             return null;
         });
     }
 
     public Decision click(String id, String viewer, String signed) throws Exception {
-        return signal(id, viewer, signed, null);
+        return click(id, viewer, signed, 0);
+    }
+
+    /** Only the first request can move an unexpired hold to a conversion window. */
+    public Decision click(String id, String viewer, String signed, long conversionSeconds) throws Exception {
+        return signal(id, viewer, signed, null, conversionSeconds);
     }
 
     public Decision confirm(String id, String bid) throws Exception {
-        return signal(id, null, null, bid);
+        return signal(id, null, null, bid, 0);
     }
 
-    private Decision signal(String id, String viewer, String request, String bid) throws Exception {
+    private Decision signal(String id, String viewer, String request, String bid, long conversionSeconds) throws Exception {
         return db.write(c -> {
             long now = bids.now();
             Offer o = offer(c, id);
             if (o == null || o.expires <= now || !Bids.isActive(c, o.bid, now)) return Decision.EXPIRED;
             if (request != null) {
                 if (!o.viewer.equals(viewer)) throw new IllegalArgumentException("Wrong viewer");
-                update(
-                    c,
-                    "UPDATE offers SET payment_requested_at=?,request=? WHERE offer_id=? AND state='WAITING' AND payment_requested_at IS NULL",
-                    now,
-                    request,
-                    id
-                );
+                long deadline = o.expires;
+                if (o.confirmation && conversionSeconds > 0) {
+                    deadline =
+                        Math.min(
+                            Math.addExact(now, conversionSeconds),
+                            number(c, "SELECT expires_at FROM bids WHERE bid_id=?", o.bid)
+                        );
+                }
+                if (
+                    update(
+                        c,
+                        "UPDATE offers SET payment_requested_at=?,request=?,expires_at=? WHERE offer_id=? AND state='WAITING' AND payment_requested_at IS NULL",
+                        now,
+                        request,
+                        deadline,
+                        id
+                    ) >
+                    0
+                ) update(c, "UPDATE outbox SET state='OBSOLETE' WHERE kind='accept' AND reference=?", id);
             } else {
                 if (!o.confirmation || !o.bid.equals(bid)) throw new IllegalArgumentException("Wrong campaign");
                 update(
@@ -331,7 +349,11 @@ public final class Ledger implements SettlementRepository {
             1
         ) return Decision.DUPLICATE;
         update(c, "UPDATE instance SET waiting=waiting-1");
-        if (decision != Decision.WAITING) return decision;
+        Interactions.record(c, o.bid, o.viewer, o.expires, true);
+        if (decision != Decision.WAITING) {
+            Interactions.settle(c, o.bid, o.viewer, o.expires, false);
+            return decision;
+        }
         long budget = reserve(c, o.bid, "budget", 86400, t.budget, t.total(), now);
         long payouts = reserve(c, o.bid, "payouts", t.interval, t.payouts, 1, now);
         update(
@@ -470,6 +492,13 @@ public final class Ledger implements SettlementRepository {
                 if (!paid || fee != null) release = Math.addExact(release, leg.routing);
                 long charge = paid ? Math.addExact(routingOnly ? 0 : leg.amount, fee == null ? 0 : fee) : 0;
                 if (publisher && !routingOnly) {
+                    Interactions.settle(
+                        c,
+                        leg.bid,
+                        string(c, "SELECT viewer FROM offers WHERE offer_id=?", id),
+                        leg.expires,
+                        paid
+                    );
                     long payout = number(c, "SELECT payouts_start FROM reservations WHERE offer_id=?", id);
                     adjust(c, leg.bid, "payouts", payout, 1, paid ? 1 : 0);
                     if (!paid) {

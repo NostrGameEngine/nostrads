@@ -37,19 +37,15 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Instant;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import org.ngengine.nostrads.client.services.delegate.ClickReceiver;
 import org.ngengine.platform.NGEPlatform;
 
 /**
- * Authenticates destination-server confirmations without exposing campaign secrets in URLs.
+ * Binds an interaction to the accepted offer, advertiser and creative. Secrets stay out of URLs.
  */
 public final class ClickConfirmationApi implements AutoCloseable {
 
@@ -79,29 +75,12 @@ public final class ClickConfirmationApi implements AutoCloseable {
         return server.getAddress().getPort();
     }
 
-    public static boolean verify(String secret, String bidId, String offerId, long timestamp, String signature) {
-        try {
-            long now = Instant.now().getEpochSecond();
-            if (
-                timestamp < now - 300 || timestamp > now + 300 || signature == null || !signature.matches("[0-9a-f]{64}")
-            ) return false;
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(HexFormat.of().parseHex(secret), "HmacSHA256"));
-            byte[] expected = mac.doFinal(
-                ("nostrads-click\n" + bidId + "\n" + offerId + "\n" + timestamp).getBytes(StandardCharsets.UTF_8)
-            );
-            return MessageDigest.isEqual(expected, HexFormat.of().parseHex(signature));
-        } catch (Exception error) {
-            return false;
-        }
-    }
-
     private void handle(HttpExchange exchange) throws IOException {
         try {
             exchange.getResponseHeaders().set("Cache-Control", "no-store");
             exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
             exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "POST, OPTIONS");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, X-NostrAds-Signature");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
             exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
             if (!PATH.equals(exchange.getRequestURI().getPath()) || exchange.getRequestURI().getRawQuery() != null) {
                 respond(exchange, 404, "not_found");
@@ -126,42 +105,44 @@ public final class ClickConfirmationApi implements AutoCloseable {
                 respond(exchange, 413, "request_too_large");
                 return;
             }
-            Map<?, ?> body;
-            String bidId;
+            String author;
+            String creative;
             String offerId;
-            long timestamp;
+            String supplied;
             try {
-                body = NGEPlatform.get().fromJSON(new String(bytes, StandardCharsets.UTF_8), Map.class);
-                if (body == null || body.size() != 3 || !(body.get("timestamp") instanceof Number)) {
+                Map<?, ?> body = NGEPlatform.get().fromJSON(new String(bytes, StandardCharsets.UTF_8), Map.class);
+                author = (String) body.get("author");
+                creative = (String) body.get("d");
+                offerId = (String) body.get("offer_id");
+                supplied = (String) body.get("secret");
+                if (
+                    body.size() != 4 ||
+                    !author.matches("[0-9a-f]{64}") ||
+                    creative.isBlank() ||
+                    creative.length() > 256 ||
+                    !offerId.matches("[0-9a-f]{64}") ||
+                    !supplied.matches("[0-9a-f]{64}")
+                ) {
                     throw new IllegalArgumentException();
                 }
-                bidId = (String) body.get("bid_id");
-                offerId = (String) body.get("offer_id");
-                double rawTimestamp = ((Number) body.get("timestamp")).doubleValue();
-                if (
-                    !Double.isFinite(rawTimestamp) ||
-                    rawTimestamp != Math.rint(rawTimestamp) ||
-                    rawTimestamp < 0 ||
-                    rawTimestamp > 9007199254740991D ||
-                    bidId == null ||
-                    offerId == null ||
-                    !bidId.matches("[0-9a-f]{64}") ||
-                    !offerId.matches("[0-9a-f]{64}")
-                ) throw new IllegalArgumentException();
-                timestamp = (long) rawTimestamp;
             } catch (Exception error) {
                 respond(exchange, 400, "invalid_confirmation");
                 return;
             }
+            String bidId;
             String secret;
             try {
+                bidId = delegate.confirmationRevision(author, creative, offerId);
                 secret = delegate.getClickConfirmationSecret(bidId, offerId).await();
             } catch (Exception error) {
                 respond(exchange, 404, "unknown_or_expired_offer");
                 return;
             }
-            if (!verify(secret, bidId, offerId, timestamp, exchange.getRequestHeaders().getFirst("X-NostrAds-Signature"))) {
-                respond(exchange, 401, "invalid_signature");
+            if (
+                secret == null ||
+                !MessageDigest.isEqual(secret.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8))
+            ) {
+                respond(exchange, 401, "invalid_secret");
                 return;
             }
             try {

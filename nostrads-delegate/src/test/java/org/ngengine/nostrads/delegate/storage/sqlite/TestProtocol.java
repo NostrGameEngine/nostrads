@@ -33,9 +33,20 @@ public class TestProtocol {
     private final NostrKeyPairSigner delegate = NostrKeyPairSigner.generate(), advertiser =
         NostrKeyPairSigner.generate(), viewer = NostrKeyPairSigner.generate();
     private final String secret = "7".repeat(64);
-    private final Map<String, Object> config = Map.of("confirmationUrl", "https://example.org/confirm", "maxCreatives", 1);
+    private final Map<String, Object> config = Map.of(
+        "confirmationUrl",
+        "https://example.org/confirm",
+        "maxCreatives",
+        1,
+        "minBidDifficulty",
+        5
+    );
 
     private AdBidEvent campaign(String name) throws Exception {
+        return campaign(name, 5);
+    }
+
+    private AdBidEvent campaign(String name, int bits) throws Exception {
         AdSize size = AdSize.HORIZONTAL_480x60;
         String connection =
             "nostr+walletconnect://" +
@@ -43,12 +54,13 @@ public class TestProtocol {
             "?relay=wss%3A%2F%2F192.0.2.1&secret=" +
             NostrPrivateKey.generate().asHex();
         return new AdBidEvent.BidBuilder(new AdTaxonomy(), name)
+            .withDifficulty(bits)
             .withDescription("Test campaign")
             .withMIMEType(AdMimeType.TEXT_PLAIN)
             .withPayload("Visit")
             .withDimensions(size)
             .withAspectRatio(size.getAspectRatio())
-            .withLink("https://advertiser.example/?nostrads_offer=$OFFER_ID")
+            .withLink("https://advertiser.example/")
             .withCallToAction("Visit")
             .withBidMsats(21000)
             .withPriceSlot(AdPriceSlot.fromValue(21000))
@@ -63,10 +75,13 @@ public class TestProtocol {
     }
 
     private AdOfferEvent offer(AdBidEvent campaign) throws Exception {
-        return new AdOfferEvent.OfferBuilder(viewer.getPublicKey().await())
-            .withExpiration(Instant.now().plusSeconds(120))
-            .build(viewer, campaign)
-            .await();
+        return offer(campaign, 0);
+    }
+
+    private AdOfferEvent offer(AdBidEvent campaign, int difficulty) throws Exception {
+        AdOfferEvent.OfferBuilder builder = new AdOfferEvent.OfferBuilder(viewer.getPublicKey().await());
+        if (difficulty != 0) builder.withContent("difficulty", difficulty);
+        return builder.withExpiration(Instant.now().plusSeconds(120)).build(viewer, campaign).await();
     }
 
     @Test
@@ -102,6 +117,87 @@ public class TestProtocol {
     }
 
     @Test
+    public void delegateNeverMinesForTheViewer() throws Exception {
+        try (Database db = new Database(temp.getRoot().toPath().resolve("db"), delegate.getPublicKey().await().asHex())) {
+            Bids bids = new Bids(db, Settings.from(config), Clock.systemUTC());
+            Outbox out = new Outbox(bids, List.of("relay"));
+            Ledger ledger = new Ledger(bids, out);
+            Negotiations server = new Negotiations(
+                config,
+                delegate,
+                bids,
+                ledger,
+                out,
+                id -> "payout",
+                bid -> AsyncTask.completed(true)
+            );
+            AdBidEvent insufficient = campaign("missing", 0);
+            server.revision(insufficient);
+            assertFalse(bids.active(insufficient.getId()));
+            AdBidEvent bid = campaign("work");
+            assertEquals(Duration.ofDays(7), bid.getConversionWindow());
+            server.revision(bid);
+            AdOfferEvent challenge = offer(bid, 5);
+            server.offer(challenge, false);
+            server.offer(challenge, false);
+            assertEquals(1, out.due().size());
+            SignedNostrEvent signed = SignedNostrEvent.fromJSON(out.due().getFirst().event());
+            assertTrue(signed.verify());
+            assertNull(signed.getTag("nonce"));
+            AdAcceptOfferEvent accepted = AdNegotiationEvent.<AdAcceptOfferEvent>cast(viewer, signed, challenge).await();
+            assertEquals(challenge.getId(), accepted.getTargetEvent());
+            assertEquals(0, accepted.getRequestedDifficultyToRespond());
+            assertEquals(0, ledger.find(challenge.getId()).penalty());
+        }
+    }
+
+    @Test
+    public void onlyTheFlaggedViewerHasToWork() throws Exception {
+        try (Database db = new Database(temp.getRoot().toPath().resolve("db"), delegate.getPublicKey().await().asHex())) {
+            Bids bids = new Bids(db, Settings.from(config), Clock.systemUTC());
+            Outbox out = new Outbox(bids, List.of("relay"));
+            Ledger ledger = new Ledger(bids, out);
+            Negotiations server = new Negotiations(
+                config,
+                delegate,
+                bids,
+                ledger,
+                out,
+                id -> "payout",
+                event -> AsyncTask.completed(true)
+            );
+            AdBidEvent bid = campaign("challenge");
+            server.revision(bid);
+            String key = viewer.getPublicKey().await().asHex();
+            db.write(c -> {
+                for (int i = 0; i < 30; i++) {
+                    Interactions.record(c, bid.getId(), "peer" + (i % 6), bids.now() - 600, true);
+                    Interactions.record(c, bid.getId(), key, bids.now() - 600, false);
+                }
+                return null;
+            });
+            AdOfferEvent offered = offer(bid);
+            server.offer(offered, false);
+            SignedNostrEvent reply = SignedNostrEvent.fromJSON(out.due().getFirst().event());
+            AdAcceptOfferEvent accepted = AdNegotiationEvent.<AdAcceptOfferEvent>cast(viewer, reply, offered).await();
+            int bits = accepted.getRequestedDifficultyToRespond();
+            assertTrue(bits > 0);
+            assertNull(reply.getTag("nonce"));
+            server.confirmClick(bid.getId(), offered.getId());
+            AdPaymentRequestEvent.PaymentRequestBuilder request = new AdPaymentRequestEvent.PaymentRequestBuilder();
+            request.withMessage("interaction").withExpiration(Instant.now().plusSeconds(60));
+            server.signal(request.build(viewer, offered).await());
+            assertTrue(ledger.work(false).isEmpty());
+            AdPaymentRequestEvent.PaymentRequestBuilder retry = new AdPaymentRequestEvent.PaymentRequestBuilder();
+            retry.withMessage("interaction").withExpiration(Instant.now().plusSeconds(60));
+            AdPaymentRequestEvent worked = retry.build(viewer, offered, bits).await();
+            assertTrue(AdBidEvent.hasWork(worked, bits));
+            server.signal(worked);
+            assertEquals(1, ledger.work(false).size());
+        }
+    }
+
+    @Test
     public void signedClickAtCapacity() throws Exception {
         try (Database db = new Database(temp.getRoot().toPath().resolve("db"), delegate.getPublicKey().await().asHex())) {
             Bids bids = new Bids(db, Settings.from(config), Clock.systemUTC());
@@ -126,10 +222,16 @@ public class TestProtocol {
             AdOfferEvent good = offer(bid);
             server.offer(good, false);
             server.offer(good, false);
+            assertEquals(bid.getId(), server.confirmationRevision(bid.getPubkey().asHex(), bid.getAdId(), good.getId()));
+            assertThrows(
+                IllegalArgumentException.class,
+                () -> server.confirmationRevision(bid.getPubkey().asHex(), "other", good.getId())
+            );
             assertEquals(secret, server.getClickConfirmationSecret(bid.getId(), good.getId()).await());
             SignedNostrEvent acceptance = SignedNostrEvent.fromJSON(
                 out.due().stream().filter(d -> d.kind().equals("accept")).findFirst().orElseThrow().event()
             );
+            assertNull(acceptance.getTag("nonce"));
             assertTrue(AdNegotiationEvent.cast(viewer, acceptance, good).await() instanceof AdAcceptOfferEvent);
             server.confirmClick(bid.getId(), good.getId());
             assertTrue(ledger.work(false).isEmpty());
