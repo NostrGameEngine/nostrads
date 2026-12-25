@@ -11,7 +11,6 @@ These services offer public access without a password or a paid subscription. Ca
 - `wss://relay.ngengine.org`
 - `wss://relay2.ngengine.org`
 - `wss://relay.primal.net`
-- `wss://relay.damus.io`
 - `wss://relay.nostr.net`
 - `wss://relay.nostr.com`
 - `wss://relay.snort.social`

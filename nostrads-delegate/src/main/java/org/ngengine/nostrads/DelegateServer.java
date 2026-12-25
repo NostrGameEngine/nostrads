@@ -64,7 +64,6 @@ public class DelegateServer {
     private static final List<String> DEFAULT_RELAYS = List.of(
         "wss://relay.ngengine.org",
         "wss://relay2.ngengine.org",
-        "wss://relay.damus.io",
         "wss://relay.primal.net",
         "wss://relay.nostr.band",
         "wss://nostr.rblb.it"
