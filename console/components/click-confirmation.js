@@ -1,4 +1,4 @@
-import {safeLinkUrl} from '../ad-render.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import {safeLinkUrl} from '../ad-render.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
 
 export function confirmationEndpoint(profile) {
     const endpoint = profile?.['nostrads:interaction_confirmation']?.url;
@@ -137,11 +137,15 @@ export function setupClickConfirmation(view, lifecycle, delegates, context) {
     const landing = view.querySelector('[name="link"]');
     const delegate = view.querySelector('[name="delegate"]');
     const stored = context.stored?.data;
-    const saved = stored?.confirmation ?? context.confirmation;
+    const saved = stored?.confirmation;
     let d = stored?.adId || (['edit','resume','see'].includes(context.mode) && tag(context.event, 'd')) || randomId();
     let published = context.mode === 'see';
     let selected = delegate.value.trim();
-    let secret = saved?.secret || randomId();
+    // Keep an existing integration intact while its signer is still unlocking.
+    const existing = context.deferSettings && context.content.interaction_confirmation &&
+        tag(context.event, 'k') === 'interaction';
+    let restoring = Boolean(existing);
+    let secret = existing ? null : saved?.secret || randomId();
     let mode = saved?.mode === 'server' ? 'server' : 'browser';
     method.value = mode;
 
@@ -156,12 +160,17 @@ export function setupClickConfirmation(view, lifecycle, delegates, context) {
         status.textContent = endpoint ? 'Pay only when your website confirms an interaction.'
             : delegates.isChecking() ? 'Checking the delegate…'
             : 'Website confirmation is unavailable. Choose a delegate that supports it.';
-        hint.textContent = mode === 'server' ? 'Keep the secret on your server and decide when to confirm.'
-            : 'No backend needed. Anyone who can read the HTML can use this secret.';
         if (selected !== delegate.value.trim()) {
             selected = delegate.value.trim();
+            restoring = false;
             secret = randomId();
         }
+        method.disabled = !secret;
+        rotate.disabled = restoring;
+        if (!secret) hint.textContent = restoring ? 'Restoring your website settings…'
+            : 'Could not unlock the original secret. Retry with your signer or regenerate the secret and update your website.';
+        else hint.textContent = mode === 'server' ? 'Keep the secret on your server and decide when to confirm.'
+            : 'No backend needed. Anyone who can read the HTML can use this secret.';
     }
     function regenerate() {
         secret = randomId();
@@ -185,15 +194,18 @@ export function setupClickConfirmation(view, lifecycle, delegates, context) {
         if (landing.value.includes('$OFFER_ID') || decodeURIComponent(url.hash).includes('nostrads-bid-')) {
             throw new Error('Use the original landing URL without tracking fields.');
         }
+        if (toggle.checked && !secret) throw new Error('Unlock or regenerate the website confirmation secret before publishing.');
         if (toggle.checked && !confirmationEndpoint(delegates.getSelectedProfile())) {
             throw new Error('Choose a delegate that supports website confirmation, or turn it off.');
         }
     }
     function snapshot() {
+        if (toggle.checked && !secret) throw new Error('Unlock or regenerate the website confirmation secret before saving.');
         return toggle.checked ? {secret,mode} : null;
     }
     function info() {
-        return {d, mode, secret, link:landing.value.trim(), endpoint:confirmationEndpoint(delegates.getSelectedProfile())};
+        return {d, mode, secret, pending:restoring, failed:!secret && !restoring,
+            link:landing.value.trim(), endpoint:confirmationEndpoint(delegates.getSelectedProfile())};
     }
     view.addEventListener('nostrads:delegate-selection', update);
     lifecycle.cleanup.push(() => {
@@ -204,8 +216,18 @@ export function setupClickConfirmation(view, lifecycle, delegates, context) {
     update();
     return {
         validate, snapshot, info,
+        restore(settings) {
+            if (secret) return;
+            restoring = false;
+            if (settings?.secret) {
+                secret = settings.secret;
+                mode = settings.mode;
+                method.value = mode;
+            }
+            update();
+        },
         get d() { return d; },
-        duplicate() { d = randomId(); secret = randomId(); },
+        duplicate() { d = randomId(); secret = randomId(); restoring = false; update(); },
         get enabled() { return toggle.checked; },
         get drafting() { return !published && toggle.checked; },
         prepare(data) {
@@ -286,8 +308,8 @@ export function setupCampaignConfirmation(form, author, loadSecret, lookupEndpoi
     }
     function refresh(next = cards) {
         cards = next;
-        const drafts = cards.filter(card => card.confirmation.drafting).map(card => card.confirmation.info());
-        const items = [...entries.values(), ...drafts];
+        const enabled = cards.filter(card => card.confirmation.drafting);
+        const items = [...entries.values(), ...enabled.map(card => card.confirmation.info())];
         panel.hidden = !items.length && !loading;
         field('confirmation-count').textContent = items.length + (items.length === 1 ? ' creative' : ' creatives');
         let script = '';
@@ -298,7 +320,7 @@ export function setupCampaignConfirmation(form, author, loadSecret, lookupEndpoi
         else if (items.length) {
             try {
                 script = browserConfirmationSnippet(author, items);
-                if (drafts.length) message = 'You can copy the HTML now. Save and publish to activate your changes.';
+                if (enabled.some(card => !card.syncedLive || card.view.dataset.edited)) message = 'You can copy the HTML now. Save and publish to activate your changes.';
             } catch (error) { message = error.message; }
         }
         if (offline) message += ' Check your relays before installing this script. Some creatives may be missing.';

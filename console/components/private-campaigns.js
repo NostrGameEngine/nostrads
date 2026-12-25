@@ -1,7 +1,7 @@
-import {getSession, createClient} from './session.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
-import {getConfig, getRelays, getBlossomEndpoints} from './options.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
-import {newCampaignId, campaignIdentity, groupCampaigns} from './campaigns.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
-import {getAds, deleteAd} from './adstore.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import {getSession, createClient} from './session.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+import {getConfig, getRelays, getBlossomEndpoints} from './options.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+import {newCampaignId, campaignIdentity, groupCampaigns} from './campaigns.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+import {getAds, deleteAd} from './adstore.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
 
 // One replaceable, self-encrypted record per creative. File fragments use independent
 // keys so a failed update can never overwrite the last complete draft.
@@ -167,7 +167,7 @@ export function bidContext(event, mode, live = false) {
 export async function restoreDraft(client, item) {
     const {data} = item.stored;
     if (data.state === 'paused') return {
-        ...bidContext(data.paused, 'resume'), ...await paymentSettings(client, data.paused), stored:item.stored
+        ...bidContext(data.paused, 'resume'), stored:item.stored
     };
     return {mode:'draft', event:{}, content:{}, stored:item.stored,
         draft:{values:data.values, file:data.file ? await loadFile(client, data.file) : null}};

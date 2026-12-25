@@ -1,4 +1,4 @@
-import { localStorageKey } from './options.js?v=0c3e4614e191b7e0edaa6e58ace09870e80c0af7';
+import { localStorageKey } from './options.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
 
 export async function saveAd(event) {
     try {
