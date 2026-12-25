@@ -1,7 +1,7 @@
-import NostrAds from '../nostr-ads.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import {getConfig, getRelays} from './options.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import {safeLinkUrl} from '../ad-render.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import {confirmationEndpoint} from './click-confirmation.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import NostrAds from '../nostr-ads.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import {getConfig, getRelays} from './options.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import {safeLinkUrl} from '../ad-render.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import {confirmationEndpoint} from './click-confirmation.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
 
 function publicProfile(profile, pubkey) {
     return {...profile, pubkey,
@@ -143,7 +143,7 @@ export async function setupDelegates(view, lifecycle) {
             if (confirmationEndpoint(item)) {
                 const capability = document.createElement('span');
                 capability.className = 'delegate-fees';
-                capability.textContent = 'Website click confirmation';
+                capability.textContent = 'Website confirmation';
                 select.appendChild(capability);
             }
             card.appendChild(select);

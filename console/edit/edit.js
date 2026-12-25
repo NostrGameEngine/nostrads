@@ -1,15 +1,15 @@
-import { getSession, createClient } from '../components/session.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import { getRelays, getBlossomEndpoints } from '../components/options.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import { getSession, createClient } from '../components/session.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import { getRelays, getBlossomEndpoints } from '../components/options.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
 
-import showError from '../components/error.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import { saveAd, deleteAd } from '../components/adstore.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import { lookupConfirmationEndpoint } from '../components/delegates.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import { createCreative } from './creative.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import showError from '../components/error.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import { saveAd, deleteAd } from '../components/adstore.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import { lookupConfirmationEndpoint } from '../components/delegates.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import { createCreative } from './creative.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
 
 import {bidContext, paymentSettings, loadCampaigns, invalidateCampaigns, pauseCreatives,
-    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
 
 function editorContext(params) {
     if (params.has('campaign')) return {mode:'campaign', id:params.get('campaign')};
@@ -49,6 +49,12 @@ export function mountEditor(view, params = new URLSearchParams()) {
     const errorBox = form.querySelector('#error');
     const template = form.querySelector('#creative-template');
     const summary = form.querySelector('#publish-summary');
+    const progress = form.querySelector('#publication-progress');
+    function stage(label) {
+        progress.hidden = !label;
+        summary.hidden = Boolean(label);
+        progress.querySelector('span').textContent = label || '';
+    }
     const submit = form.querySelector('#submit');
     const add = form.querySelector('#add-creative');
     const append = form.querySelector('#append-creative');
@@ -85,8 +91,18 @@ export function mountEditor(view, params = new URLSearchParams()) {
         return client;
     }
 
+    // Some browser signers accept only one pending decryption request at a time.
+    let unlocks = Promise.resolve();
+    function unlock(task) {
+        const result = unlocks.then(() => {
+            ensureCurrent();
+            return task();
+        });
+        unlocks = result.catch(() => {});
+        return result;
+    }
     const confirmation = setupCampaignConfirmation(
-        form, async event => (await getClient()).getConfirmationSetup(event), lookupConfirmationEndpoint
+        form, account.pubkey, event => unlock(async () => (await getClient()).getConfirmationSetup(event)), lookupConfirmationEndpoint
     );
 
     function ensureCurrent() {
@@ -155,7 +171,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const bid = cards[0]?.field('bid').value || '0';
         const total = (totalMsats / 1000).toLocaleString('en-US', {maximumFractionDigits: 3});
         summary.textContent = count > 1 ? `${count} creatives · Combined daily budget ${total} sats`
-            : `Bid ${bid} ${Number(bid) === 1 ? "sat" : "sats"} per click` + (editable ? ` · Daily budget ${total} sats` : '');
+            : `Bid ${bid} ${Number(bid) === 1 ? "sat" : "sats"} per interaction` + (editable ? ` · Daily budget ${total} sats` : '');
         if (editable && remaining < count && !whole) {
             summary.textContent = `${count - remaining} of ${count} published · ` + summary.textContent;
         }
@@ -263,6 +279,10 @@ export function mountEditor(view, params = new URLSearchParams()) {
     async function mountCard(props, replace = null, previous = null) {
         const card = createCreative(template, sequence++);
         try {
+            if (['edit','resume'].includes(props.mode) && props.content.interaction_confirmation &&
+                props.event.tags.some(t => t[0] === 'k' && t[1] === 'interaction')) {
+                props.confirmation = await unlock(async () => (await getClient()).getConfirmationSetup(props.event));
+            }
             await card.initialize(props, taxonomy, previous);
             ensureCurrent();
         } catch (error) {
@@ -327,7 +347,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             let props = {mode:'new',event:{},content:{}};
             if (original?.published) {
                 props = bidContext(original.publishedEvent,replace ? 'edit' : 'duplicate',replace && original.live);
-                Object.assign(props, await paymentSettings(await getClient(), original.publishedEvent));
+                Object.assign(props, await unlock(async () => paymentSettings(await getClient(), original.publishedEvent)));
             } else if (original) {
                 props = {mode:'duplicate', event:{}, content:{}, draft:original.snapshot()};
             }
@@ -359,7 +379,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
             return;
         }
         if (drafts.some(card => card.stored?.data.paused) && !confirm(
-            'Resume with new signed bids? Daily budgets restart. Update server confirmation settings for ads that require them.'
+            'Resume these creatives? Their current spending limits still apply.'
         )) return;
         setBusy(true);
         let selected;
@@ -375,13 +395,28 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 ensureCurrent();
                 selected = card;
                 submit.textContent = 'Publishing ' + (cards.indexOf(card) + 1) + ' of ' + cards.length + '…';
+                stage('Preparing creative and uploading media…');
                 const data = await card.prepare(ads);
                 ensureCurrent();
                 await saveDraft(ads,group,card,data.mimeType.startsWith('image/') ? data.payload : null);
                 ensureCurrent();
                 campaign = group;
                 name.value = group.name;
-                const signed = await ads.publish({...data,adId:card.stored.data.adId,campaignId:group.id,campaignName:group.name});
+                stage('Preparing proof of work…');
+                const prior = card.replaces || card.stored.data.paused;
+                if (prior) {
+                    const delay = (prior.created_at + 1) * 1000 - Date.now();
+                    if (delay > 5000) throw new Error('Check your clock before replacing this creative.');
+                    if (delay > 0) await new Promise(resolve => setTimeout(resolve,delay));
+                    ensureCurrent();
+                }
+                const signed = await ads.publish(
+                    {...data,adId:card.stored.data.adId,campaignId:group.id,campaignName:group.name},
+                    (attempts, done) => {
+                        if (current()) stage(done ? 'Signing and publishing…' :
+                            'Proof of work · ' + attempts.toLocaleString() + ' attempts');
+                    }
+                );
                 ensureCurrent();
                 const previous = card.replaces;
                 const wasLive = card.live;
@@ -393,6 +428,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 await saveAd(signed);
                 ensureCurrent();
                 if (previous) {
+                    // Withdraw the superseded revision on relays that missed the replacement.
                     if (wasLive) await ads.cancel(previous.id);
                     await deleteAd(previous.id);
                 }
@@ -417,7 +453,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
                 focusCard(selected);
             }
         } finally {
-            if (current()) { setBusy(false); refresh(); }
+            if (current()) { stage(null); setBusy(false); refresh(); }
         }
     }
 
@@ -519,21 +555,28 @@ export function mountEditor(view, params = new URLSearchParams()) {
         const start = [];
         for (const item of ordered) {
             const props = item.stored && (!item.live || item.edited)
-                ? await restoreDraft(await getClient(),item) : bidContext(item.event,item.live ? 'see' : 'edit',item.live);
+                ? await restoreDraft(await getClient(),item) : bidContext(item.event,item.live && item.status !== 'upgrade' ? 'see' : 'edit',item.live);
             if (props.mode === 'edit') props.paymentError = true;
             if (item.edited) Object.assign(props,{replaces:item.event,live:true,source:item.event});
             if (item.stored) props.stored = item.stored;
             const card = await mountCard(props);
-            if (props.mode === 'edit') unlockLocal(card).catch(error => {
+            if (props.mode === 'edit') unlock(() => unlockLocal(card)).catch(error => {
                 if (current()) showError(view, error);
             });
             card.savedFile = props.draft?.file;
             card.view.open = cards.length === 1;
-            if (item.live && !item.edited) active.push(item.event);
+            if (item.status === 'upgrade') {
+                const state = card.view.querySelector('.creative-state');
+                state.textContent = 'Previous format · review and republish';
+                state.hidden = false;
+                card.view.dataset.edited = 'true';
+            }
+            if (props.mode === 'see') active.push(item.event);
             if (!card.published && !item.edited && request?.revisions.has(item.stored?.event.id)) start.push(card);
         }
         confirmation.restore(active,failed);
         if (snapshot) reconcile(snapshot, pending);
+        if (ordered.some(item => item.status === 'upgrade')) inform('These creatives need a new signature and proof of work. Review the settings, save and publish, then replace any old website code.');
         if (failed || privateFailed) inform('Some campaign data could not be refreshed. Check your relays and signer.');
         if (request && (failed || privateFailed || start.length !== request.revisions.size)) {
             inform('The saved selection changed or could not be verified. Review the campaign before publishing.');
@@ -558,6 +601,7 @@ export function mountEditor(view, params = new URLSearchParams()) {
         loading.remove();
         form.hidden = false;
         if (context.campaign) await restoreCampaign();
+        if (params.get('focus') === 'tracking') confirmation.show();
         if (start?.length) await publish(null,start);
     }).catch(error => {
         if (current()) {

@@ -1,6 +1,6 @@
-import Renderer, {safeLinkUrl, fetchImage} from '../ad-render.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import {getImageOrigins, previewImageUrl} from '../components/options.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
-import {loadDraftImage} from '../components/private-campaigns.js?v=5534a488645d5c1f1e7c25c09fca48855aea7914';
+import Renderer, {safeLinkUrl, fetchImage} from '../ad-render.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import {getImageOrigins, previewImageUrl} from '../components/options.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
+import {loadDraftImage} from '../components/private-campaigns.js?v=ce63cfeb3e6754879a9f554290c39896906be3f3';
 
 // Only sign a URL after a viewer can download and decode the image from an allowed origin.
 export async function checkDelivery(url, file) {
@@ -95,7 +95,7 @@ export function openPreview(item, origins) {
             if (!payload) return fail('Add text or an image to preview this draft.');
             cleanup.push(...Renderer.render(display, {
                 mimeType:values.mimeType, payload, description:values.description, callToAction:values.callToAction,
-                link:safeLinkUrl(values.link) || 'https://example.com', actionType:'click'
+                link:safeLinkUrl(values.link) || 'https://example.com', actionType:'interaction'
             }, () => {}, fail, options));
         } else {
             cleanup.push(...Renderer.renderEvent(display, item.event, () => {}, fail, options));
@@ -197,7 +197,7 @@ export function setupPreview(view, lifecycle, origins, signed) {
             local ? 'Draft · ' + file.name : url ? 'Blossom · ' + new URL(url).host : 'Draft preview';
         disposers = signed
             ? Renderer.renderEvent(display, signed, () => {}, fail, options)
-            : Renderer.render(display, {mimeType, payload, description, callToAction, actionType:'click',
+            : Renderer.render(display, {mimeType, payload, description, callToAction, actionType:'interaction',
                 link:safeLinkUrl(input('link').value) || 'https://example.com'}, () => {}, fail, options);
     }
     function fileChanged() {
