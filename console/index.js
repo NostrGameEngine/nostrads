@@ -1,19 +1,19 @@
-import { openPreview } from './edit/preview.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { fetchImage, safeLinkUrl } from './ad-render.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+import { openPreview } from './edit/preview.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { fetchImage, safeLinkUrl } from './ad-render.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
 import showSettingsDialog, {
     getConfig,
     getRelays,
     getBlossomEndpoints,
     getImageOrigins,
     previewImageUrl,
-} from './components/options.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import showLogin from './components/login.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { getAds } from './components/adstore.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { loadCampaigns, openCampaign, pauseCreatives, invalidateCampaigns } from './components/private-campaigns.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import connectQr from './components/connect-qr.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import {loadDelegateDirectory} from './components/delegates.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+} from './components/options.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import showLogin from './components/login.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { getAds } from './components/adstore.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { campaignStatus, groupCampaigns, openCreative } from './components/campaigns.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { loadCampaigns, openCampaign, pauseCreatives, invalidateCampaigns } from './components/private-campaigns.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import connectQr from './components/connect-qr.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import {loadDelegateDirectory} from './components/delegates.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { login, logout, cancelLogin, getSession, createClient, restoreSession } from './components/session.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
 
 const workspace = document.querySelector('#workspace');
 const dialog = document.querySelector('#auth-dialog');
@@ -549,8 +549,8 @@ async function renderRoute() {
         workspace.innerHTML = '<p role="status">Loading campaign editor…</p>';
         try {
             const [{ mountEditor }, response] = await Promise.all([
-                import('./edit/edit.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f'),
-                fetch(new URL('./edit/form.html?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f', import.meta.url)),
+                import('./edit/edit.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6'),
+                fetch(new URL('./edit/form.html?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6', import.meta.url)),
             ]);
             const html = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (epoch !== generation || getSession() !== account) return;

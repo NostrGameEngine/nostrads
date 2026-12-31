@@ -1,16 +1,16 @@
-import { getSession, createClient } from '../components/session.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { getRelays, getBlossomEndpoints } from '../components/options.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+import { getSession, createClient } from '../components/session.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { getRelays, getBlossomEndpoints } from '../components/options.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
 
-import showError from '../components/error.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { saveAd, deleteAd } from '../components/adstore.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { lookupConfirmationEndpoint } from '../components/delegates.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { trackRelays } from './relay-progress.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
-import { createCreative } from './creative.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+import showError from '../components/error.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { saveAd, deleteAd } from '../components/adstore.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { campaignName, newCampaignId, openCreative } from '../components/campaigns.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { setupCampaignConfirmation } from '../components/click-confirmation.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { lookupConfirmationEndpoint } from '../components/delegates.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { trackRelays } from './relay-progress.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import { createCreative } from './creative.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
 
 import {bidContext, paymentSettings, loadCampaigns, invalidateCampaigns, pauseCreatives,
-    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=8c29b6a2ade158e09d4d2ed61cca78428474d10f';
+    restoreDraft, saveDraft, retireDraft, takeCampaign} from '../components/private-campaigns.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
 
 function editorContext(params) {
     if (params.has('campaign')) return {mode:'campaign', id:params.get('campaign')};
