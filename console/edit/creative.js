@@ -1,9 +1,9 @@
-import {safeLinkUrl, safeImageUrl} from '../ad-render.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
-import {checkDelivery, setupPreview} from './preview.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
-import { defaultDelegate, getConfig, getImageOrigins } from '../components/options.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
-import { setupDelegates } from '../components/delegates.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
-import { setupEndDate, setupWalletBudget } from '../components/wallet-budget.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
-import { setupClickConfirmation } from '../components/click-confirmation.js?v=a49d8ec04b15548a0b024a9f166c40517d4bd8b6';
+import {safeLinkUrl, safeImageUrl} from '../ad-render.js?v=ea9e275e082f63185748d2d45524a67273b60ff9';
+import {checkDelivery, setupPreview} from './preview.js?v=ea9e275e082f63185748d2d45524a67273b60ff9';
+import { defaultDelegate, getConfig, getImageOrigins } from '../components/options.js?v=ea9e275e082f63185748d2d45524a67273b60ff9';
+import { setupDelegates } from '../components/delegates.js?v=ea9e275e082f63185748d2d45524a67273b60ff9';
+import { setupEndDate, setupWalletBudget } from '../components/wallet-budget.js?v=ea9e275e082f63185748d2d45524a67273b60ff9';
+import { setupClickConfirmation } from '../components/click-confirmation.js?v=ea9e275e082f63185748d2d45524a67273b60ff9';
 
 // The field name stays the same on every bid. IDs, labels and descriptions are local to each card.
 function bindFields(view, index) {
